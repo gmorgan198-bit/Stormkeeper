@@ -1,3 +1,5 @@
+import { Vector3, type PerspectiveCamera } from 'three';
+import { clamp } from './math';
 import type { PowerId } from './input';
 import type { Settings } from './settings';
 
@@ -36,6 +38,16 @@ export class Hud {
   private menu: HTMLElement;
   private play: HTMLButtonElement;
   private powerEls = new Map<PowerId, HTMLElement>();
+  private goalEl: HTMLElement;
+  private toastEl: HTMLElement;
+  private heartEl: HTMLElement;
+  private endEl: HTMLElement;
+  private beaconEls = new Map<string, HTMLElement>();
+  private markers = new Map<string, { el: HTMLElement; text: HTMLElement; icon: string }>();
+  private toastTimer = 0;
+  private clearTop = 150;
+  private markerLayer: HTMLElement;
+  camera: PerspectiveCamera | null = null;
 
   constructor(root: HTMLElement, powers: PowerId[], private settings: Settings, private on: HudHandlers) {
     this.root = root;
@@ -60,6 +72,20 @@ export class Hud {
     const gear = el('button', 'gear', root, 'II');
     gear.setAttribute('aria-label', 'Pause and settings');
     gear.addEventListener('click', () => this.openMenu());
+
+    const status = el('div', 'status', root);
+    const bar = el('div', 'heart', status);
+    bar.setAttribute('aria-label', 'Heartstone');
+    this.heartEl = el('i', '', bar);
+    el('span', '', bar, 'Heartstone');
+    const row = el('div', 'beacons', status);
+    for (const id of ['storm', 'tide', 'wind']) this.beaconEls.set(id, el('i', id, row));
+    this.goalEl = el('div', 'goal', status);
+    this.toastEl = el('div', 'toast', status);
+    this.toastEl.setAttribute('role', 'status');
+    this.markerLayer = el('div', 'markers', root);
+    this.endEl = el('div', 'sheet end', root);
+    this.endEl.hidden = true;
 
     this.menu = el('div', 'sheet', root);
     this.menu.hidden = true;
@@ -112,4 +138,62 @@ export class Hud {
     b.style.setProperty('--ready', ready.toFixed(2));
     b.classList.toggle('waiting', ready < 1);
   }
+
+  /** Markers stay below whatever the top bar is showing. */
+  private measure() { const r = this.goalEl.parentElement!.getBoundingClientRect(); this.clearTop = r.bottom + 46; }
+  goal(text: string) { if (this.goalEl.textContent === text) return; this.goalEl.textContent = text; this.measure(); }
+  toast(text: string, seconds: number) {
+    this.toastEl.textContent = text;
+    this.toastEl.classList.add('show');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => { this.toastEl.classList.remove('show'); this.measure(); }, seconds * 1000);
+    this.measure();
+  }
+  heart(value: number, alarm: boolean) {
+    this.heartEl.style.transform = `scaleX(${(value / 100).toFixed(3)})`;
+    this.heartEl.parentElement!.classList.toggle('alarm', alarm);
+  }
+  beacon(id: string, charge: number, lit: boolean) {
+    const e = this.beaconEls.get(id)!;
+    e.style.setProperty('--charge', charge.toFixed(2));
+    e.classList.toggle('lit', lit);
+  }
+
+  /** Points at a place in the world; clings to the screen edge while the place is out of view. */
+  marker(id: string, at: Vector3 | null, from: Vector3, icon?: PowerId) {
+    let m = this.markers.get(id);
+    if (!m) {
+      const e = el('div', `marker ${icon ?? id}`, this.markerLayer), pic = el('div', 'pin', e);
+      pic.innerHTML = icon ? `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg>` : '!';
+      m = { el: e, text: el('span', '', e), icon: icon ?? id };
+      this.markers.set(id, m);
+    }
+    m.el.hidden = !at || !this.camera;
+    if (!at || !this.camera) return;
+    const far = at.distanceTo(from);
+    view.copy(at).applyMatrix4(this.camera.matrixWorldInverse);
+    const behind = view.z > -0.1;
+    if (behind) view.z = -0.1;
+    view.applyMatrix4(this.camera.projectionMatrix);
+    let x = view.x, y = view.y;
+    if (behind) { x = Math.sign(x || 1) * 2; y = 0; }
+    const w = innerWidth, h = innerHeight;
+    // Kept clear of the thumb controls and the top bar.
+    const px = clamp((x * 0.5 + 0.5) * w, 44, w - 112), py = clamp((0.5 - y * 0.5) * h, this.clearTop, Math.max(this.clearTop, h * 0.46));
+    m.el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+    const label = `${far.toFixed(0)} m`;
+    if (m.text.textContent !== label) m.text.textContent = label;
+    m.el.style.opacity = far < 9 ? '0.35' : '1';
+  }
+
+  result(r: { title: string; lines: string[]; button: string } | null) {
+    this.endEl.hidden = !r;
+    if (!r) return;
+    this.endEl.replaceChildren();
+    const box = el('div', 'box', this.endEl);
+    el('h2', '', box, r.title);
+    for (const l of r.lines) el('p', '', box, l);
+    this.button(box, r.button, 'primary', () => this.on.restart());
+  }
 }
+const view = new Vector3();

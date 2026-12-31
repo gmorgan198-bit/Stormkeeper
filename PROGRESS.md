@@ -15,13 +15,20 @@
 - [x] **4. Destructible ruins.** 116 blocks on two islands. three-pinata cuts four block shapes at load; pieces become
   Rapier convex hulls. Blocks know what holds them up, so knocking out a column drops its lintel. Frost makes
   stone brittle. Hard landings shatter. All stone is one draw call; debris is capped and recycled.
-- [ ] 5. Creature and island challenge
+- [x] **5. Creature and island challenge.** An original skinned model built from code: one mesh, 24 bones, ink outline,
+  simulated scarf. Idle, run, sprint, skim, swim, jump, glide, four casts and a victory pose, all cross-faded.
+  Challenge: light three beacons (Bolt, Frost, Gale) while gloomlings drain the Heartstone, then break a giant
+  wave with Surge. Win, lose, rank, best time, replay. An automated run wins it with the real powers; another
+  confirms that doing nothing loses in about two minutes.
 - [ ] 6. Polish and performance
 
 ## Problems met and what was done
 
 - three-pinata leaves small holes in the caps of cylinders. Each piece is convex, so its surface is rebuilt from the
   convex hull of its points. A test checks that pieces add up to the whole block.
+
+- The first finale was too hard: three hits were needed on one wave, and the automated player lost. Damage to the wave
+  now carries over to its next attempt, and gloomlings drain more slowly.
 
 ## Could not test
 

@@ -1,12 +1,15 @@
 import {
-  CapsuleGeometry, Mesh, MeshLambertMaterial, NeutralToneMapping, PCFShadowMap, Scene, Vector3, WebGLRenderer,
+  NeutralToneMapping, PCFShadowMap, Scene, Vector3, WebGLRenderer,
 } from 'three';
 import { FollowCamera } from './core/camera';
 import { errorText, showError } from './core/errors';
 import { FpsMeter } from './core/fps';
+import { Audio } from './core/audio';
 import { Hud } from './core/hud';
 import { Input, POWER_IDS } from './core/input';
 import { PROFILES, loadSettings, saveSettings } from './core/settings';
+import { Director } from './game/director';
+import { Creature } from './creature/creature';
 import { Physics } from './physics';
 import { Player } from './player';
 import { Floes } from './powers/floes';
@@ -30,6 +33,7 @@ export class Game {
   input: Input;
   physics!: Physics;
   player!: Player;
+  creature!: Creature;
   camera!: FollowCamera;
   sky!: Sky;
   terrain!: Terrain;
@@ -41,11 +45,12 @@ export class Game {
   floes!: Floes;
   powers!: Powers;
   ruins!: Ruins;
+  director!: Director;
+  audio?: Audio;
   paused = false;
   playing = false;
   private fps = new FpsMeter();
   private last = 0;
-  private avatar!: Mesh;
   private waterSegments = 0;
   private rogue = 14;
   private spray = 0;
@@ -57,13 +62,13 @@ export class Game {
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); showError('The graphics context was lost. Reload to continue.'); });
     this.hud = new Hud(ui, POWER_IDS, this.settings, {
       power: (id) => this.input.pressPower(id), jump: (d) => this.input.pressJump(d), start: () => this.start(),
-      pause: (open) => { this.paused = open; this.input.enabled = !open; this.input.reset(); },
+      pause: (open) => { this.paused = open; this.input.enabled = !open; this.input.reset(); if (open) this.audio?.suspend(); else this.audio?.unlock(); },
       restart: () => this.restart(),
       settings: () => this.applySettings(),
     });
     this.input = new Input(canvas, this.hud.stick, this.hud.knob);
     window.addEventListener('resize', () => this.resize());
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.playing) this.hud.openMenu(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.playing) { this.hud.openMenu(); } });
   }
 
   get profile() { return PROFILES[this.settings.quality]; }
@@ -88,9 +93,13 @@ export class Game {
     this.ruins = new Ruins(this.scene, this.physics, this.particles, grain);
     this.powers.onHit.push((h) => this.ruins.hit(h));
     this.powers.aimables.push(() => this.looseBodies(), () => this.ruins.aimables());
-    this.avatar = new Mesh(new CapsuleGeometry(0.35, 1.1), new MeshLambertMaterial({ color: 0x2b4f9c }));
-    this.avatar.castShadow = true;
-    this.scene.add(this.avatar);
+    this.creature = new Creature(this.scene);
+    this.powers.onCast.push((id) => this.creature.play(id));
+    this.director = new Director(this, grain);
+    this.hud.camera = this.camera.camera;
+    this.audio = new Audio();
+    this.powers.onCast.push((id) => this.audio?.play(id));
+    this.ruins.onBreak.push((at) => this.audio?.play('stone', at));
     this.applySettings();
     this.camera.snap(this.player.position, 0.5);
     this.hud.ready();
@@ -100,11 +109,13 @@ export class Game {
 
   private spawnPoint() { return new Vector3(SPAWN.x, terrainHeight(SPAWN.x, SPAWN.z) + 1.2, SPAWN.z); }
 
-  start() { this.playing = true; this.input.enabled = true; this.hud.hideTitle(); }
-  restart() { this.player.place(this.spawnPoint()); this.powers.reset(); this.ruins.reset(); }
+  start() { this.audio?.unlock(); this.director.start(); this.playing = true; this.input.enabled = true; this.hud.hideTitle(); }
+  restart() { this.player.place(this.spawnPoint()); this.powers.reset(); this.ruins.reset(); this.waves.surges.length = 0; this.waves.ices.length = 0; this.director.start(); }
 
   private applySettings() {
     saveSettings(this.settings);
+    this.audio?.enable(this.settings.sound);
+    this.creature.setOutline(this.profile.shadows);
     this.renderer.shadowMap.enabled = this.profile.shadows;
     this.sky.setShadows(this.profile.shadows);
     this.terrain.setGrass(this.profile.grass);
@@ -144,13 +155,15 @@ export class Game {
     for (const id of POWER_IDS) this.hud.cooldown(id, this.powers.ready[id]);
     this.physics.update(dt);
     this.player.interpolate();
-    this.avatar.position.copy(this.player.position);
-    this.avatar.rotation.y = this.player.facing;
+    const { position, facing, velocity, motion } = this.player, slope = this.waves.sample(position.x, position.z);
+    this.creature.update(dt, { position, facing, velocity, motion, ground: Math.max(terrainHeight(position.x, position.z), slope.y), slopeX: slope.nx, slopeZ: slope.nz });
     this.camera.update(dt, this.player.position, this.player.velocity, this.input.takeLook(), this.input.lookIdle);
     this.floaters.update();
     this.ruins.update(dt);
     this.wake(dt);
     this.rogueWaves(dt);
+    this.director.update(dt);
+    this.audio?.update(dt, this);
     this.fx.update(dt, this.camera.camera.position);
     this.particles.setViewport(this.renderer.domElement.height, this.camera.camera.fov);
     this.particles.update(dt);
@@ -162,7 +175,7 @@ export class Game {
 
   /** Every so often a giant wave crosses the open sea. */
   private rogueWaves(dt: number) {
-    if ((this.rogue -= dt) > 0) return;
+    if (this.director.challenge.phase !== 'beacons' || (this.rogue -= dt) > 0) return;
     this.rogue = 34;
     this.giantWave(Math.random() * 1.2 - 0.6, 7.5);
   }
@@ -185,7 +198,11 @@ export class Game {
       const n = Math.floor(this.spray);
       this.spray -= n;
       if (n) this.particles.emit({ at: tmp.set(p.position.x, sea + 0.1, p.position.z), count: n, spread: 0.3, velocity: tmp2.copy(p.velocity).multiplyScalar(0.25).setY(2.4), scatter: 1.5, gravity: 11, life: 0.7, size: 0.26, grow: 1.4, alpha: 0.65, color: [0.85, 0.96, 1] });
+      if (n && Math.random() < 0.6) this.particles.emit({ at: tmp.set(p.position.x, sea + 0.05, p.position.z), count: 1, spread: 0.25, scatter: 0.2, life: 1.7, size: 0.75, grow: 1.4, alpha: 0.34, color: [0.9, 0.98, 1] });
     }
+    if (e.jumped) this.audio?.play('jump');
+    if (e.splashed > 3) this.audio?.play('splash');
+    if (e.landed > 3) { this.creature.land(e.landed); this.audio?.play('land'); }
     e.jumped = false; e.landed = 0; e.splashed = 0;
   }
 }
