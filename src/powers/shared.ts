@@ -1,12 +1,15 @@
 import type { Texture } from 'three';
 import type { Physics } from '../physics';
+import type { Living } from '../world/living';
 import type { Particles } from '../world/particles';
 import type { Water } from '../world/water';
 import type { WaveField } from '../world/waves';
+import type { Chunks } from './chunks';
 
 /** What every element needs from the world. */
 export interface ElementWorld {
   physics: Physics; waves: WaveField; water: Water; particles: Particles;
+  living: Living; chunks: Chunks;
   ferns: Texture; detail: Texture;
 }
 

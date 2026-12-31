@@ -2,7 +2,9 @@ import {
   BufferAttribute, BufferGeometry, ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, Mesh, RedFormat, Scene,
   ShaderMaterial, Vector2, Vector3, Vector4, type Texture,
 } from 'three';
+import { ICE_GLSL } from './iceLook';
 import { terrainHeight } from './layout';
+import { LIVING_GLSL } from './living';
 import { SKY_GLSL, env } from './sky';
 import { WAVE_GLSL, type WaveField } from './waves';
 
@@ -44,11 +46,14 @@ attribute float aLod;
 uniform vec2 uCenter;
 varying vec3 vWorld; varying vec2 vRest; varying vec3 vShape; varying float vPush;
 ${WAVE_GLSL}
+${LIVING_GLSL}
 void main() {
   vec2 rest = position.xz + uCenter;
   vec3 disp; vec2 slope; float pinch; vec2 push;
   stormWave(rest.x, rest.y, aLod, disp, slope, pinch, push);
   vWorld = vec3(rest.x, 0.0, rest.y) + disp;
+  // Ice floats a little proud of the water.
+  vWorld.y += iceRise(livingAt(vWorld.xz).r);
   vRest = rest; vShape = vec3(slope, pinch); vPush = length(push);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
@@ -57,8 +62,21 @@ const FRAGMENT = `
 precision highp float;
 varying vec3 vWorld; varying vec2 vRest; varying vec3 vShape; varying float vPush;
 uniform float uTime; uniform sampler2D uDetail; uniform sampler2D uShore; uniform vec2 uFogRange; uniform vec4 uShock; uniform float uShockAge;
-uniform vec4 uIce[5]; uniform vec4 uIceGrowth[5]; uniform sampler2D uFerns;
+uniform sampler2D uFerns; uniform vec4 uStander;
 ${SKY_GLSL}
+${ICE_GLSL}
+${LIVING_GLSL}
+// How far p is from the edge between its floe and the next. Floes bob apart as they melt.
+float floeEdge(vec2 p, float loose) {
+  vec2 c = floor(p); float near = 9.0, next = 9.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 g = c + vec2(float(i), float(j)), h = fract(sin(vec2(dot(g, vec2(127.1, 311.7)), dot(g, vec2(269.5, 183.3)))) * 43758.5453);
+    h += 0.07 * loose * sin(uTime * 0.7 + h.yx * 6.283);
+    float d = distance(g + h, p);
+    if (d < near) { next = near; near = d; } else next = min(next, d);
+  }
+  return next - near;
+}
 void main() {
   vec3 toEye = cameraPosition - vWorld;
   float dist = length(toEye);
@@ -108,20 +126,41 @@ void main() {
   vec3 foamColor = mix(vec3(0.93, 0.97, 0.96), vec3(0.50, 0.60, 0.66), uStorm * 0.75) * (0.72 + 0.35 * max(dot(N, uSunDir), 0.0)) + uFlash * 0.4;
   c = mix(c, foamColor, clamp(foam * 0.92 + haze, 0.0, 1.0));
 
-  // A skin of frost feathers out ahead of the hard ice, from the caster's side.
-  for (int i = 0; i < 5; i++) {
-    if (uIce[i].w > 0.0) {
-      vec2 rel = vWorld.xz - uIce[i].xy;
-      float R = uIce[i].z, r = length(rel) / R;
-      if (r < 1.5) {
-        vec3 fern = texture2D(uFerns, vRest * 0.15).rgb;
-        float reach = length(rel + uIceGrowth[i].xy * R) / (2.0 * R);
-        float front = uIceGrowth[i].z / 2.1 - reach - fern.g * 0.3;
-        float skin = smoothstep(0.0, 0.05, front) * smoothstep(1.32, 0.95, r + (lace.y - 0.5) * 0.7) * smoothstep(0.0, 0.25, uIce[i].w + 0.2 * step(uIceGrowth[i].z, 4.0));
-        float glass = skin * (0.30 + 0.4 * smoothstep(0.1, 0.6, front)), hot = smoothstep(0.0, 0.02, front) * smoothstep(0.12, 0.02, front) * step(r, 1.15);
-        c = mix(c, vec3(0.30, 0.62, 0.72) * (1.0 - uStorm * 0.4), glass);
-        c = mix(c, vec3(0.86, 0.96, 1.0) * (1.0 - uStorm * 0.35), clamp(skin * fern.r * 1.1 + hot * 0.6, 0.0, 0.95));
-      }
+  // Ice: ferns of frost first, then a glassy sheet with rounded rims; cracks open into drifting floes as it thins.
+  float solid = 0.0;
+  vec2 wander = (d2 + d1 * 0.4) * 1.5;
+  vec4 living = livingAt(vWorld.xz + wander);
+  if (living.r > 0.01) {
+    float ice = living.r;
+    vec3 fern = texture2D(uFerns, vRest * 0.15).rgb;
+    float skin = smoothstep(fern.g * 0.45, fern.g * 0.45 + 0.12, ice * 0.9);
+    c = mix(c, vec3(0.30, 0.62, 0.72) * (1.0 - uStorm * 0.4), skin * 0.55);
+    c = mix(c, vec3(0.86, 0.96, 1.0) * (1.0 - uStorm * 0.35), skin * clamp(fern.r * 1.2, 0.0, 0.95));
+    foam *= 1.0 - skin * 0.6;
+    solid = smoothstep(0.24, 0.40, ice);
+    if (solid > 0.0) {
+      vec2 e = vec2(1.1, 0.0);
+      vec2 tilt = vec2(iceRise(livingAt(vWorld.xz + wander + e.xy).r) - iceRise(livingAt(vWorld.xz + wander - e.xy).r), iceRise(livingAt(vWorld.xz + wander + e.yx).r) - iceRise(livingAt(vWorld.xz + wander - e.yx).r)) / 2.2;
+      float thin = 1.0 - smoothstep(0.38, 0.95, ice);
+      float gap = floeEdge(vWorld.xz * 0.36 + wander * 0.5, thin), open = thin * 0.42;
+      float floe = thin > 0.0 ? smoothstep(open - 0.03, open + 0.05, gap) : 1.0;
+      float lip = max(smoothstep(0.75, 0.3, ice) * 0.6, (1.0 - smoothstep(open + 0.02, open + 0.14, gap)) * smoothstep(0.0, 0.25, thin));
+      // Wind-packed snow lies in soft drifts; the rest is polished.
+      float drift = smoothstep(0.50, 0.66, texture2D(uDetail, vWorld.xz * 0.021 + 0.2).a * 0.7 + texture2D(uDetail, vWorld.xz * vec2(0.09, 0.05)).a * 0.3);
+      vec3 In = normalize(vec3(-vShape.x - tilt.x * 1.6 - d1.x * 0.10 - d3.x * 0.16 * drift, 1.0, -vShape.y - tilt.y * 1.6 - d1.y * 0.10 - d3.y * 0.16 * drift));
+      float shine;
+      vec3 frozen = iceColor(In, V, vWorld.xz, lip, smoothstep(0.0, 0.3, thin) * 0.5, shine);
+      vec3 snow = vec3(0.84, 0.92, 0.97) * (0.62 + 0.45 * max(dot(In, uSunDir), 0.0));
+      frozen = mix(frozen, snow, drift * 0.8 * (1.0 - thin));
+      // Long hairline cracks run through even the soundest ice.
+      float line = texture2D(uDetail, vWorld.xz * 0.028 + d2 * 0.02).b;
+      frozen = mix(frozen, vec3(0.88, 0.97, 1.0), smoothstep(0.80, 0.97, line) * 0.55);
+      frozen *= 1.0 - uStorm * 0.38;
+      frozen += vec3(1.0, 0.9, 0.72) * pow(max(dot(In, normalize(V + uSunDir)), 0.0), 140.0) * 1.5 * (1.0 - uStorm * 0.85) * (1.0 - drift) + uFlash * vec3(0.3, 0.38, 0.5);
+      vec2 stand = vWorld.xz - uStander.xy;
+      frozen *= 1.0 - 0.5 * uStander.z * exp(-dot(stand, stand) * 2.6);
+      solid *= floe;
+      c = mix(c, frozen, solid);
     }
   }
   // Current branches across the surface, flickering, and dies back along its own channels.
@@ -139,6 +178,7 @@ void main() {
   }
 
   float alpha = clamp(1.0 - exp(-depth * 0.75) + fresnel * 0.5 + foam * 0.9, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
+  alpha = max(alpha, solid * smoothstep(0.0, 0.04, depth));
   float fog = smoothstep(uFogRange.x, uFogRange.y, dist);
   c = mix(c, horizonColor(), fog);
   gl_FragColor = vec4(c, max(alpha, fog));
@@ -155,7 +195,7 @@ export class Water {
     this.uniforms = {
       ...env,
       ...Object.fromEntries(Object.entries(field.gpu).map(([k, value]) => [k, { value }])),
-      uDetail: { value: detail }, uFerns: { value: ferns }, uShore: { value: shoreMap() }, uIceGrowth: { value: field.iceGrowth },
+      uDetail: { value: detail }, uFerns: { value: ferns }, uShore: { value: shoreMap() }, uStander: { value: new Vector3() },
       uCenter: { value: new Vector2() }, uFogRange: { value: new Vector2(90, 520) },
       uShock: { value: new Vector4() }, uShockAge: { value: 1 },
     };

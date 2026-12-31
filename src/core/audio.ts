@@ -2,7 +2,7 @@ import type { Vector3 } from 'three';
 import type { Game } from '../game';
 import { clamp, damp, lerp } from './math';
 
-export type Sound = 'surge' | 'gale' | 'frost' | 'bolt' | 'jump' | 'land' | 'splash' | 'stone' | 'pop' | 'bump' | 'lit' | 'horn' | 'crash' | 'win' | 'lose' | 'thunder' | 'strike' | 'restrike' | 'creak' | 'icebreak';
+export type Sound = 'surge' | 'gale' | 'frost' | 'bolt' | 'jump' | 'land' | 'splash' | 'stone' | 'pop' | 'bump' | 'lit' | 'horn' | 'crash' | 'win' | 'lose' | 'thunder' | 'strike' | 'restrike' | 'creak' | 'icebreak' | 'steam' | 'ignite' | 'mix' | 'zap';
 
 /** Every sound is synthesised: filtered noise for the elements, a few oscillators for the rest. */
 export class Audio {
@@ -82,6 +82,10 @@ export class Audio {
       case 'icebreak':
         this.hiss(0, 0.5, 3800, 500, 0.6 * k, 'bandpass', 0.7, 0.004); this.tone(0, 0.5, 210, 60, 0.35 * k, 'triangle', 0.003);
         for (let i = 0; i < 9; i++) { const f = 1400 + Math.random() * 2600; this.tone(0.04 + Math.random() * 0.5, 0.2, f, f * 0.9, 0.06 * k, 'triangle', 0.002); } break;
+      case 'steam': this.hiss(0, 1.8, 5200, 2400, 0.32 * k, 'highpass', 0.6, 0.05); break;
+      case 'ignite': this.hiss(0, 1.3, 260, 900, 0.5 * k, 'bandpass', 0.8, 0.25); this.hiss(0.2, 2.6, 1500, 700, 0.2 * k, 'bandpass', 1.5, 0.3); break;
+      case 'mix': [523.3, 784, 1174.7].forEach((f, i) => this.tone(i * 0.06, 0.8, f, f * 1.01, 0.09, 'triangle')); this.tone(0, 0.7, 70, 140, 0.25, 'sine', 0.05); break;
+      case 'zap': this.hiss(0, 0.09, 6500, 2500, 0.35 * k, 'highpass', 0.5, 0.002); this.tone(0, 0.08, 900, 200, 0.08 * k, 'sawtooth', 0.002); break;
       case 'thunder': this.hiss(0.5, 3, 260, 50, 0.6, 'lowpass', 0.8, 0.4); break;
       case 'jump': this.hiss(0, 0.2, 700, 1900, 0.16); this.tone(0, 0.16, 260, 480, 0.09); break;
       case 'land': this.tone(0, 0.14, 120, 55, 0.3); this.hiss(0, 0.12, 900, 300, 0.12); break;

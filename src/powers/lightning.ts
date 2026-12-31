@@ -103,6 +103,8 @@ export class Lightning {
   private storms: Storm[] = [];
   private cloud: Mesh<BufferGeometry, ShaderMaterial>;
   private scorch: { mesh: Mesh<BufferGeometry, ShaderMaterial>; age: number }[];
+  private loose: { path: Vector3[]; until: number; width: number; power: number }[] = [];
+  private clock = 0;
   private cloudPower = 0;
   private tick = 0;
 
@@ -166,7 +168,9 @@ export class Lightning {
     if (this.storms.length > 2) this.storms.shift();
     this.storms.push({ age: 0, from: new Vector3(), target, top: new Vector3(), trunk: [], branches: [], struck: 0, crawl: [], chain: [], wet: false, onStrike, hand });
   }
-  reset() { this.storms.length = 0; }
+  reset() { this.storms.length = this.loose.length = 0; }
+  /** A single arc between two places, for current that other elements carry. */
+  arc(from: Vector3, to: Vector3, width = 0.35, power = 1, life = 0.14, rough = 0.24) { if (this.loose.length < 24) this.loose.push({ path: channel(from, to, rough, 4), until: this.clock + life, width, power }); }
 
   private surface(x: number, z: number) { return Math.max(terrainHeight(x, z), this.w.waves.sample(x, z).y); }
 
@@ -271,6 +275,9 @@ export class Lightning {
         }
       }
     }
+    this.clock += dt;
+    this.loose = this.loose.filter((l) => l.until > this.clock);
+    for (const l of this.loose) a.path(l.path, l.width, l.power * (0.6 + Math.random() * 0.5), 0.3);
     this.storms = this.storms.filter((s) => s.age < STRIKE + 3.4);
     a.end();
     this.cloudPower = cloud;

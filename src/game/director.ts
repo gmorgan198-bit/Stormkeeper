@@ -39,6 +39,8 @@ export class Director {
     g.powers.aimables.unshift(() => this.gloom.aimables(), () => this.openTargets());
     const { whirlwinds } = g.powers, self = this;
     this.gloom.wind = (p, out) => { let best = 0; for (const t of whirlwinds.live()) { const k = whirlwinds.flow(t, p, flow); if (k > best) { best = k; out.copy(flow); } } return best; };
+    this.gloom.live = (p) => g.living.charged(p.x, p.z);
+    this.gloom.burns = (p) => { if (g.living.fireAt(p.x, p.z) > 0.3) return true; for (const t of whirlwinds.live()) if (t.hot > 0.5 && Math.hypot(t.at.x - p.x, t.at.z - p.z) < 5) return true; return false; };
     whirlwinds.lures = function* () { if (!self.challenge.lit.has('wind')) yield self.beacons.at.wind; for (const a of self.gloom.aimables()) yield a.position; };
     try { this.bestTime = Number(localStorage.getItem(BEST)) || 0; } catch { /* storage blocked */ }
   }
@@ -68,7 +70,7 @@ export class Director {
   }
 
   /** The tide beacon counts as steady once ice holds the water around it. */
-  private get tideFrozen() { const p = this.beacons.buoy.position; return this.g.powers.ice.covers(p.x, p.z, 1); }
+  private get tideFrozen() { const p = this.beacons.buoy.position; return this.g.powers.ice.covers(p.x, p.z); }
 
   private handle(e: GameEvent) {
     const { hud, sky, camera, audio, fx, particles } = this.g;

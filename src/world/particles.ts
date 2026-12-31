@@ -3,9 +3,9 @@ import {
 } from 'three';
 
 const CAP = 1600;
-/** dot: soft glow. mist: billowing puff. spark: thin star. drop: crisp bead of water. */
-export type Look = 'dot' | 'mist' | 'spark' | 'drop';
-const LOOKS: Look[] = ['dot', 'mist', 'spark', 'drop'];
+/** dot: soft glow. mist: billowing puff. spark: thin star. drop: crisp bead of water. flame: a licking tongue of fire. */
+export type Look = 'dot' | 'mist' | 'spark' | 'drop' | 'flame';
+const LOOKS: Look[] = ['dot', 'mist', 'spark', 'drop', 'flame'];
 
 export interface Burst {
   look?: Look;
@@ -79,6 +79,15 @@ export class Particles {
             float a = vLook.y * 3.14;
             vec2 q = abs(mat2(cos(a), sin(a), -sin(a), cos(a)) * p);
             shape = (0.05 / (0.05 + q.x * q.y * 9.0)) * smoothstep(1.0, 0.0, r) * 1.5;
+          } else if (vLook.x > 3.5) {
+            // Wide at the root and drawn to a tip that wavers; torn from the edges as it burns out.
+            float y = 0.5 - 0.5 * p.y, sway = (texture2D(uNoise, vec2(y * 0.35 - vLook.z * 0.5, vLook.y)).a - 0.5) * 1.3 * y;
+            float body = 1.0 - abs(p.x + sway) / (0.72 * pow(1.0 - y, 0.75) + 0.03);
+            float n = texture2D(uNoise, p * 0.22 + vec2(vLook.y, vLook.z * 0.5 + vLook.y)).a;
+            shape = smoothstep(0.0, 0.5, body - vLook.z * 0.5 + (n - 0.5) * 1.1) * smoothstep(0.0, 0.18, y);
+            float heat = clamp(body * 1.2 - y * 0.6 - vLook.z * 0.5, 0.0, 1.0);
+            gl_FragColor = vColor * shape * vec4(1.0, 0.55 + 1.15 * heat, 0.5 + 3.2 * heat * heat, 1.0);
+            return;
           } else {
             shape = smoothstep(0.62, 0.42, r) * (0.55 + 0.45 * r) + smoothstep(0.26, 0.05, length(p - vec2(-0.18, -0.2)));
           }

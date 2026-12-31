@@ -20,6 +20,7 @@ import { Floaters } from './world/floaters';
 import { Particles } from './world/particles';
 import { Rain } from './world/rain';
 import { Ruins } from './world/ruins';
+import { Living } from './world/living';
 import { Sky } from './world/sky';
 import { Terrain } from './world/terrain';
 import { frostFerns, groundGrain, waterDetail } from './world/textures';
@@ -38,6 +39,7 @@ export class Game {
   camera!: FollowCamera;
   sky!: Sky;
   terrain!: Terrain;
+  living!: Living;
   waves!: WaveField;
   water!: Water;
   particles!: Particles;
@@ -84,14 +86,16 @@ export class Game {
     const detail = waterDetail(), ferns = frostFerns();
     this.sky = new Sky(this.scene, detail, this.profile.shadows);
     const grain = groundGrain();
-    this.terrain = new Terrain(this.scene, this.physics, grain);
+    this.living = new Living();
+    this.physics.onStep.push((dt) => this.living.step(dt));
+    this.terrain = new Terrain(this.scene, this.physics, grain, ferns);
     this.waves = new WaveField();
     this.physics.onStep.push((dt) => this.waves.advance(dt, this.physics.time));
     this.waterSegments = this.profile.waterSegments;
     this.water = new Water(this.scene, this.waves, detail, ferns, this.profile.waterSegments);
     this.particles = new Particles(this.scene, detail);
-    this.floaters = new Floaters(this.scene, this.physics, this.waves, grain);
-    this.player = new Player(this.physics, this.waves, this.spawnPoint());
+    this.floaters = new Floaters(this.scene, this.physics, this.waves, this.living, grain);
+    this.player = new Player(this.physics, this.waves, this.living, this.spawnPoint());
     this.camera = new FollowCamera(this.physics, this.waves);
     this.fx = new Fx(this.scene);
     this.creature = new Creature(this.scene);
@@ -109,6 +113,10 @@ export class Game {
     this.powers.ice.onCreak.push((at, force) => this.audio?.play(force > 0.9 ? 'icebreak' : 'creak', at));
     this.powers.whirlwinds.onTear.push((t) => this.ruins.tear(t.at, 4.5));
     this.ruins.onBreak.push((at) => this.audio?.play('stone', at));
+    this.powers.onMix.push((name, at, first) => { this.audio?.play('mix', at); if (first && this.playing) this.hud.toast(name, 2.2); });
+    this.powers.onZap.push((at) => this.audio?.play('zap', at));
+    this.living.onSteam.push((at) => { this.audio?.play('steam', at); this.particles.emit({ at: tmp.copy(at).setY(at.y + 0.6), count: 16, spread: 2.6, velocity: tmp2.set(0, 2.6, 0), scatter: 1, life: 2.4, size: 1.6, grow: 1.8, look: 'mist', color: [0.95, 0.98, 1], alpha: 0.45 }); });
+    this.living.onIgnite.push((at) => this.audio?.play('ignite', at));
     this.ruins.rehearse();
     this.player.place(this.spawnPoint());
     this.applySettings();
@@ -139,7 +147,7 @@ export class Game {
   private spawnPoint() { return new Vector3(SPAWN.x, terrainHeight(SPAWN.x, SPAWN.z) + 1.2, SPAWN.z); }
 
   start() { this.audio?.unlock(); this.director.start(); this.camera.snap(this.player.position, 0.35); this.playing = true; this.input.enabled = true; this.hud.hideTitle(); }
-  restart() { this.player.place(this.spawnPoint()); this.waves.surges.length = 0; this.waves.ices.length = 0; this.powers.reset(); this.ruins.reset(); this.director.start(); }
+  restart() { this.player.place(this.spawnPoint()); this.waves.surges.length = 0; this.waves.ices.length = 0; this.powers.reset(); this.living.reset(); this.ruins.reset(); this.director.start(); }
 
   private applySettings() {
     saveSettings(this.settings);
@@ -194,7 +202,7 @@ export class Game {
     this.physics.update(dt);
     this.player.interpolate();
     const { position, facing, velocity, motion } = this.player, slope = this.waves.sample(position.x, position.z);
-    this.creature.update(dt, { position, facing, velocity, motion, ground: Math.max(terrainHeight(position.x, position.z), slope.y), slopeX: slope.nx, slopeZ: slope.nz });
+    this.creature.update(dt, { position, facing, velocity, motion, ground: Math.max(terrainHeight(position.x, position.z), slope.y, this.living.footing(position.x, position.z, slope.y) ?? -99), slopeX: slope.nx, slopeZ: slope.nz });
     this.camera.update(dt, this.player.position, this.player.velocity, this.input.takeLook(), this.input.lookIdle);
     this.floaters.update();
     this.ruins.update(dt);
@@ -203,9 +211,12 @@ export class Game {
     this.director.update(dt);
     this.audio?.update(dt, this);
     this.powers.draw(dt);
+    this.living.rain = Math.max(0, (this.director.challenge.storm - 0.4) * 1.6);
+    this.living.draw(dt, this.particles);
     this.fx.update(dt);
     this.particles.setViewport(this.renderer.domElement.height, this.camera.camera.fov);
     this.particles.update(dt);
+    this.water.uniforms.uStander.value.set(position.x, position.z, Math.max(0, 1 - Math.max(0, position.y - slope.y - 1) / 4));
     this.water.update(dt, this.physics.displayTime, this.camera.camera.position);
     if (!this.playing) this.titleView(dt);
     this.rain.update(this.camera.camera.position);

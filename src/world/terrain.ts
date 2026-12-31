@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fbm, lerp, rng, smoothstep } from '../core/math';
 import { RAPIER, type Physics } from '../physics';
 import { HEART, HILL, ISLES, MAIN, STORM, terrainHeight, terrainNormalY, type Isle } from './layout';
+import { LIVING_GLSL } from './living';
 import { env } from './sky';
 
 const C = (hex: number) => new Color(hex);
@@ -101,21 +102,24 @@ function sway(m: MeshLambertMaterial, amount: number, power: number) {
   m.onBeforeCompile = (s) => {
     // Both sides of a leaf take the same light; flipped normals would turn half of them black.
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
-    s.uniforms.uTime = env.uTime; s.uniforms.uStorm = env.uStorm; s.uniforms.uWhirl = env.uWhirl; s.uniforms.uFrost = env.uFrost; s.uniforms.uFrostFrom = env.uFrostFrom;
+    s.uniforms.uTime = env.uTime; s.uniforms.uStorm = env.uStorm; s.uniforms.uWhirl = env.uWhirl; s.uniforms.uLiving = env.uLiving;
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uStorm; uniform vec4 uWhirl[2]; uniform vec4 uFrost[2]; uniform vec4 uFrostFrom[2];')
+      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uStorm; uniform vec4 uWhirl[2];' + LIVING_GLSL)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
         vec3 base = instanceMatrix[3].xyz;
         float gust = sin(uTime * 1.7 + base.x * 0.13 + base.z * 0.19) * 0.6 + sin(uTime * 4.1 + base.x * 0.7 + base.z) * 0.25 + uStorm * 1.4;
         transformed.x += gust * ${amount.toFixed(3)} * pow(max(position.y, 0.0), ${power.toFixed(1)});
         #ifdef USE_COLOR
-        for (int i = 0; i < 2; i++) {
-          // Frost climbs each plant as the front passes it, and stiffens it.
-          float late = fract(base.x * 3.1 + base.z * 1.7) * 2.5, run = uFrost[i].z - distance(base.xz, uFrostFrom[i].xy) - late;
-          float rime = uFrost[i].w * smoothstep(9.5, 6.5, distance(base.xz, uFrost[i].xy) + late * 0.6) * clamp(run * 0.6 - position.y * 0.5, 0.0, 1.0);
-          vColor.rgb = mix(vColor.rgb, vec3(0.62, 0.86, 0.95) + 0.25 * min(position.y, 1.0), rime * 0.88);
-        }
+        // Frost climbs each plant, fire blackens and eats it, water darkens it.
+        vec4 living = livingAt(base.xz);
+        float dry = 1.0 - smoothstep(0.1, 0.3, living.g);
+        float rime = clamp(living.r * 1.7 - position.y * 0.1 - fract(base.x * 3.1 + base.z * 1.7) * 0.4, 0.0, 1.0);
+        vColor.rgb *= 1.0 - 0.35 * living.g;
+        vColor.rgb = mix(vColor.rgb, vec3(0.05, 0.045, 0.045), living.b * 0.92);
+        vColor.rgb = mix(vColor.rgb, vec3(0.62, 0.86, 0.95) + 0.25 * min(position.y, 1.0), rime * 0.88);
+        vColor.rgb = mix(vColor.rgb, mix(vec3(0.6, 1.4, 2.6), vec3(1.9, 0.36, 0.02), dry), living.a * 0.85 / (1.0 + position.y * position.y * 0.5));
+        ${amount > 0.1 ? 'transformed.y *= 1.0 - 0.72 * living.b;' : ''}
         #endif
         // Whirlwinds comb plants around themselves. Instances are turned, so undo that first.
         for (int i = 0; i < 2; i++) {
@@ -132,13 +136,53 @@ function sway(m: MeshLambertMaterial, amount: number, power: number) {
   return m;
 }
 
+/** Land that shows what has happened to it: damp, frosted, scorched, smouldering or live with current. */
+function ground(grain: Texture, ferns: Texture) {
+  const m = new MeshLambertMaterial({ vertexColors: true, map: grain });
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { uLiving: env.uLiving, uTime: env.uTime, uStorm: env.uStorm, uNoise: env.uNoise, uFerns: { value: ferns } });
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLand;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLand = (modelMatrix * vec4(position, 1.0)).xyz;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vLand; uniform float uTime; uniform float uStorm; uniform sampler2D uNoise; uniform sampler2D uFerns; vec3 ember; ${LIVING_GLSL}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        ember = vec3(0.0);
+        {
+          vec4 soft = texture2D(uNoise, vLand.xz * 0.06), fine = texture2D(uNoise, vLand.xz * 0.23);
+          vec4 living = livingAt(vLand.xz + (soft.rg - 0.5) * 2.2);
+          if (living.r + living.g + living.b + living.a > 0.004) {
+            float wet = smoothstep(0.05, 0.6, living.g), pool = smoothstep(0.55, 0.9, living.g + (soft.a - 0.5) * 0.9) * smoothstep(0.90, 0.99, normalize(cross(dFdx(vLand), dFdy(vLand))).y);
+            diffuseColor.rgb *= 1.0 - 0.42 * wet;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.04, 0.04) + 0.05 * fine.a, smoothstep(0.08, 0.6, living.b + (fine.a - 0.5) * 0.5) * 0.93);
+            vec3 eye = normalize(cameraPosition - vLand);
+            ember += mix(vec3(0.42, 0.55, 0.62), vec3(0.16, 0.21, 0.26), uStorm) * wet * (0.03 + 0.40 * pool) * pow(1.0 - max(eye.y, 0.0), 2.0);
+            // Frost creeps out along its own branches before it closes over.
+            vec3 f = texture2D(uFerns, vLand.xz * 0.17).rgb, f2 = texture2D(uFerns, vLand.xz * 0.41 + 0.3).rgb;
+            float solid = smoothstep(0.35, 0.8, living.r + (soft.a - 0.5) * 0.35) * (0.72 + 0.28 * soft.a);
+            float branch = smoothstep(f.g * 0.5, f.g * 0.5 + 0.12, living.r * 0.9) * (f.r + f2.r * 0.6);
+            float white = clamp(solid * 0.92 + branch * 0.9, 0.0, 0.96) * smoothstep(0.01, 0.12, living.r);
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.46, 0.74, 0.86), vec3(0.93, 0.98, 1.0), clamp(branch + soft.a * 0.7, 0.0, 1.0)), white);
+            // Where it is dry this is fire, with embers in the cracks; where wet, it is current.
+            float live = smoothstep(0.1, 0.3, living.g);
+            float coal = smoothstep(0.42, 0.72, fine.a * 0.75 + texture2D(uNoise, vLand.xz * 0.9).a * 0.35 + 0.08 * sin(uTime * 7.0 + soft.a * 40.0));
+            ember += mix(vec3(0.22, 0.03, 0.0), vec3(1.5, 0.30, 0.02), coal) * living.a * (1.0 - live);
+            vec2 jump = vec2(sin(floor(uTime * 15.0) * 12.9), cos(floor(uTime * 15.0) * 7.3)) * 0.03;
+            float vein = texture2D(uFerns, vLand.xz * 0.11 + jump).r * 1.4 + texture2D(uFerns, vLand.xz * 0.26 - jump * 2.0).r * 0.8;
+            ember += (vec3(0.5, 1.2, 2.6) * vein + vec3(0.04, 0.16, 0.36)) * living.a * live;
+          }
+        }`)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += ember;');
+  };
+  return m;
+}
+
 /** Island meshes, their colliders and the plants and rocks on them. */
 export class Terrain {
   private grass!: InstancedMesh;
   private grassMax = 2600;
 
-  constructor(private scene: Scene, private physics: Physics, grain: Texture) {
-    const material = new MeshLambertMaterial({ vertexColors: true, map: grain });
+  constructor(private scene: Scene, private physics: Physics, grain: Texture, ferns: Texture) {
+    const material = ground(grain, ferns);
     for (const isle of ISLES) {
       const g = isleGeometry(isle, isle === MAIN ? 1.5 : 1.2);
       const mesh = new Mesh(g, material);

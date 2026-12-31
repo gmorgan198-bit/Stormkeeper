@@ -6,15 +6,17 @@ import type { Creature } from '../creature/creature';
 import type { Physics } from '../physics';
 import type { Player } from '../player';
 import { terrainHeight } from '../world/layout';
+import type { Living } from '../world/living';
 import type { Particles } from '../world/particles';
 import type { Sky } from '../world/sky';
 import type { Water } from '../world/water';
 import { WaveField, type Surge } from '../world/waves';
 import { Breakers, GATHER } from './breaker';
+import { Chunks } from './chunks';
 import { CREEP, Ice, SHEET_AHEAD } from './ice';
 import { CHARGE, Lightning, STRIKE } from './lightning';
 import type { ElementWorld } from './shared';
-import { Whirlwinds, twisterPower } from './whirlwind';
+import { Whirlwinds, twisterPower, type Twister } from './whirlwind';
 
 export const COOLDOWN: Record<PowerId, number> = { surge: 4.2, gale: 4.5, frost: 6, bolt: 3.2 };
 
@@ -35,10 +37,12 @@ export function reaches(h: Hit, p: Vector3, radius = 0) {
 export interface Aimable { position: Vector3; priority: number }
 
 export interface PowerWorld {
-  scene: Scene; physics: Physics; player: Player; creature: Creature; camera: FollowCamera; waves: WaveField; water: Water; particles: Particles; sky: Sky;
+  scene: Scene; physics: Physics; player: Player; creature: Creature; camera: FollowCamera; waves: WaveField; living: Living; water: Water; particles: Particles; sky: Sky;
 }
 
-interface Wave { surge: Surge; id: number; next: number }
+/** A surge on its way, where its crest is, and what it has picked up. */
+interface Wave { surge: Surge; id: number; next: number; crest: Vector3; cold: boolean; volt: boolean }
+export type Mix = 'Waterspout' | 'Blizzard' | 'Firestorm' | 'Thunder twister' | 'Downpour' | 'Live wave' | 'Ice tide' | 'Shatter' | 'Live ground' | 'Wildfire' | 'Steam';
 /** A power in progress. Each stage runs once, at its own time after the tap. */
 interface Cast { id: PowerId; age: number; dir: Vector3; stages: [number, () => void][]; each?: (age: number, dt: number) => void; until: number }
 
@@ -52,6 +56,12 @@ export class Powers {
   onCast: ((id: PowerId, dir: Vector3) => void)[] = [];
   /** Things lightning seeks. */
   aimables: (() => Iterable<Aimable>)[] = [];
+  /** Two elements met. first: not announced for a while. */
+  onMix: ((name: Mix, at: Vector3, first: boolean) => void)[] = [];
+  onZap: ((at: Vector3) => void)[] = [];
+  chunks: Chunks;
+  private told = new Map<Mix, number>();
+  private later: { at: number; run: () => void }[] = [];
   ice: Ice; whirlwinds: Whirlwinds; lightning: Lightning; breakers: Breakers;
   private nextId = 1;
   private sweeps: Wave[] = [];
@@ -60,7 +70,9 @@ export class Powers {
   private lightAt = new Vector3();
 
   constructor(private w: PowerWorld, looks: { ferns: Texture; detail: Texture }) {
-    const { scene, physics, player } = w, world: ElementWorld = { physics, waves: w.waves, water: w.water, particles: w.particles, ...looks };
+    const { scene, physics, player } = w;
+    this.chunks = new Chunks(scene, physics);
+    const world: ElementWorld = { physics, waves: w.waves, water: w.water, particles: w.particles, living: w.living, chunks: this.chunks, ...looks };
     this.ice = new Ice(scene, world);
     this.whirlwinds = new Whirlwinds(scene, world, player);
     this.lightning = new Lightning(scene, world, w.sky);
@@ -69,16 +81,60 @@ export class Powers {
     this.whirlwinds.onPulse.push((t) => {
       // A fresh id every second and a half, so a whirlwind that lingers does more.
       const beat = Math.floor(t.age / 1.5);
-      if (twisterPower(t) > 0.4) this.emit('gale', at0.copy(t.at).setY(t.at.y + 5).clone(), 7, t.dir, -1, false, t.id + beat / 16);
+      if (twisterPower(t) > 0.4) this.emit('gale', at0.copy(t.at).setY(t.at.y + 5).clone(), 7, t.dir, -1, false, t.id + beat / 32);
+      if (t.cold > 0.5 && twisterPower(t) > 0.4) this.emit('frost', at0.copy(t.at).setY(t.at.y + 3).clone(), 6.5, t.dir, -1, false, t.id + 0.4 + beat / 32);
+      if (t.volt > 0) this.discharge(t);
     });
+    this.whirlwinds.onChange.push((t, what) => this.changed(t, what));
+    this.aimables.push(() => this.mixable());
     scene.add(this.light);
     physics.onStep.push((dt) => this.step(dt));
   }
   private *targets() { for (const list of this.aimables) for (const a of list()) yield a.position; }
+  /** Bolt may also be drawn to a whirlwind or a wave, but only when nothing better is about. */
+  private *mixable(): Iterable<Aimable> {
+    for (const t of this.whirlwinds.live()) if (t.age > 1) yield { position: t.at, priority: -0.2 };
+    for (const s of this.sweeps) if (s.surge.life - (this.w.physics.time - s.surge.born) > 3) yield { position: s.crest, priority: -0.2 };
+  }
+  private mix(name: Mix, at: Vector3) {
+    const now = this.w.physics.time, last = this.told.get(name) ?? -99;
+    if (now - last < 3) return;
+    this.told.set(name, now);
+    const { camera, player } = this.w;
+    if (at.distanceTo(player.position) < 45) camera.shake = Math.max(camera.shake, 0.5);
+    for (const f of this.onMix) f(name, at, now - last > 25);
+  }
+
+  /** A whirlwind took something on, or dropped its water. */
+  private changed(t: Twister, what: 'water' | 'ice' | 'fire' | 'steam' | 'downpour') {
+    const { living, particles, waves } = this.w;
+    if (what === 'downpour') {
+      const land = terrainHeight(t.at.x, t.at.z), at = t.at.clone().setY(Math.max(land, waves.sample(t.at.x, t.at.z).y) + 1);
+      living.soak(at.x, at.z, 9, 1);
+      this.push(at, 9, 5, 2);
+      this.emit('surge', at, 7.5, t.dir);
+      particles.emit({ at: v.copy(at).setY(at.y + 7), count: 110, spread: 3.5, velocity: v2.set(0, -3, 0), scatter: 5, gravity: 15, life: 1.4, size: 0.2, look: 'drop', color: [0.8, 0.96, 1], alpha: 0.95 });
+      particles.emit({ at, count: 26, spread: 4, velocity: v2.set(0, 2.5, 0), scatter: 4, life: 2, size: 2, grow: 1.6, look: 'mist', color: [0.92, 0.98, 1], alpha: 0.42 });
+      this.mix('Downpour', at);
+    } else this.mix(({ water: 'Waterspout', ice: 'Blizzard', fire: 'Firestorm', steam: 'Steam' } as const)[what], t.at);
+  }
+
+  /** Current leaps from a charged whirlwind to whatever is near. */
+  private discharge(t: Twister) {
+    if ((t.volt = t.volt > 0.6 ? 0.55 : 1) < 1 || twisterPower(t) < 0.4) return;
+    const from = v.copy(t.at).setY(t.at.y + 3 + Math.random() * 5).clone();
+    const near = [...this.targets()].filter((p) => p !== t.at && p.distanceTo(from) < 15), a = Math.random() * 6.28, x = t.at.x + Math.cos(a) * 6, z = t.at.z + Math.sin(a) * 6;
+    const to = near.length ? near[Math.floor(Math.random() * near.length)]!.clone() : new Vector3(x, Math.max(terrainHeight(x, z), this.w.waves.sample(x, z).y), z);
+    for (let i = 0; i < 2; i++) this.lightning.arc(from, to, 0.6, 1.3, 0.16);
+    this.w.particles.emit({ at: to, count: 14, spread: 0.2, velocity: v2.set(0, 3, 0), scatter: 5, gravity: 14, life: 0.6, size: 0.16, look: 'spark', color: [0.7, 0.88, 1], alpha: 1, glow: 1 });
+    this.emit('bolt', to, 2, t.dir);
+    for (const f of this.onZap) f(to);
+  }
 
   reset() {
     for (const id of POWER_IDS) this.ready[id] = 1;
-    this.sweeps.length = this.casts.length = 0;
+    this.sweeps.length = this.casts.length = this.later.length = 0;
+    this.told.clear(); this.chunks.reset();
     this.ice.reset(); this.whirlwinds.reset(); this.lightning.reset(); this.breakers.reset();
   }
 
@@ -121,7 +177,7 @@ export class Powers {
       id: 'surge', age: 0, dir, until: 3,
       stages: [
         [GATHER, () => {
-          this.sweeps.push({ surge: this.breakers.release(player.position, dir), id: this.nextId++, next: 0.35 });
+          this.sweeps.push({ surge: this.breakers.release(player.position, dir), id: this.nextId++, next: 0.35, crest: player.position.clone(), cold: false, volt: false });
           player.impulse.addScaledVector(dir, -4);
         }],
         [GATHER + 2.7, () => { camera.shake = Math.max(camera.shake, 0.35); }],
@@ -162,10 +218,7 @@ export class Powers {
       stages: [
         [SLAM, () => {
           o.copy(player.position);
-          let wet = 0, dry = 0;
-          for (let d = 2; d < SHEET_AHEAD * 2; d += 2) if (this.seaAt(o.x + dir.x * d, o.z + dir.z * d) !== null) wet++; else dry++;
-          if (wet > 1) this.ice.freezeWater(o, dir);
-          if (dry > 1) this.ice.freezeGround(o, dir);
+          this.ice.freeze(o, dir);
           particles.emit({ at: v.copy(o).setY(o.y - 0.7), count: 14, spread: 0.6, velocity: v2.copy(dir).multiplyScalar(3).setY(0.5), scatter: 1.2, life: 2, size: 0.9, grow: 1.8, look: 'mist', color: [0.88, 0.97, 1], alpha: 0.35 });
         }],
         ...[4, 9, 14].map((d): [number, () => void] => [SLAM + 0.15 + (d / (SHEET_AHEAD * 2)) * CREEP, front(d)]),
@@ -192,12 +245,21 @@ export class Powers {
       if (!first) { this.push(at, 4, 1.5, 1.5); return; }
       this.lightAt.copy(at);
       this.push(at, 7, 9, 7);
-      this.ice.shatter(at, 1);
-      const hit = this.emit('bolt', at.clone(), 4.2, dir), sea = this.seaAt(at.x, at.z);
-      if (sea !== null && at.y - sea < 2.5) {
+      const hit = this.emit('bolt', at.clone(), 4.2, dir), sea = this.seaAt(at.x, at.z), { living } = this.w, land = terrainHeight(at.x, at.z);
+      if (at.y - Math.max(land, sea ?? land) < 4 && this.ice.shatter(at, 6)) { this.push(at, 8, 5, 6); this.mix('Shatter', at); }
+      const wet = sea !== null && at.y - sea < 2.5;
+      if (wet) {
         this.push(at, 18, 1.5, 3.5);
         this.emit('bolt', new Vector3(at.x, sea, at.z), 18, dir, -1, true, hit.id);
+      } else if (at.y - land < 5) {
+        // Wet ground carries it outward; dry growth burns.
+        if (living.electrify(at.x, at.z, 15) > 6) {
+          this.mix('Live ground', at);
+          this.later.push({ at: this.w.physics.time + 0.3, run: () => this.emit('bolt', new Vector3(at.x, land + 1, at.z), 15, dir, -1, true, hit.id) });
+        } else if (living.ignite(at.x, at.z, 2.2)) this.mix('Wildfire', at);
       }
+      for (const t of this.whirlwinds.live()) if (Math.hypot(t.at.x - at.x, t.at.z - at.z) < 7) { t.volt = 1; this.mix('Thunder twister', t.at); }
+      for (const s of this.sweeps) if (s.crest.distanceTo(at) < (wet ? 18 : 10)) { s.volt = true; this.mix('Live wave', s.crest); }
     });
     return {
       id: 'bolt', age: 0, dir, until: STRIKE, stages: [],
@@ -206,11 +268,9 @@ export class Powers {
     };
   }
 
-  /** Contact with ice, and the wave's grip on loose things, at the physics rate. */
+  /** The wave's grip on loose things, at the physics rate. */
   private step(dt: number) {
-    const { player, physics } = this.w, p = player.center;
-    player.slip = player.motion === 'ground' && this.ice.under(p);
-    if (player.slip) this.ice.press(p, 0.3);
+    const { physics } = this.w;
     for (const { surge: s } of this.sweeps) {
       const f = WaveField.surgeFront(s, physics.time), amp = WaveField.surgeAmp(s, physics.time) / s.amp;
       for (const a of physics.actors) {
@@ -231,18 +291,38 @@ export class Powers {
       c.each?.(c.age, dt);
       return c.stages.length > 0 || c.age < c.until;
     });
-    const now = this.w.physics.time;
+    const now = this.w.physics.time, { living } = this.w;
+    this.chunks.update(dt);
+    for (const l of this.later.filter((x) => x.at <= now)) { l.run(); this.later.splice(this.later.indexOf(l), 1); }
     this.sweeps = this.sweeps.filter((s) => {
       if (now - s.surge.born > s.surge.life) return false;
       if ((s.next -= dt) > 0 || WaveField.surgeAmp(s.surge, now) < 1) return true;
       s.next = 0.1;
       const f = WaveField.surgeFront(s.surge, now), { x, z, dx, dz } = s.surge;
+      s.crest.set(x + dx * f, 0, z + dz * f);
+      s.crest.y = Math.max(terrainHeight(s.crest.x, s.crest.z) + 1, this.w.waves.sample(s.crest.x, s.crest.z).y);
       // Three overlapping spheres follow the front.
+      const ends: Vector3[] = [];
       for (const side of [-7, 0, 7]) {
         const px = x + dx * f - dz * side, pz = z + dz * f + dx * side, land = terrainHeight(px, pz);
         if (land > 9) continue;
-        this.emit('surge', new Vector3(px, Math.max(land + 1, this.w.waves.sample(px, pz).y), pz), 5.5, new Vector3(dx, 0, dz), -1, false, s.id);
+        const at = new Vector3(px, Math.max(land + 1, this.w.waves.sample(px, pz).y), pz), dir = new Vector3(dx, 0, dz);
+        ends.push(at);
+        this.emit('surge', at, 5.5, dir, -1, false, s.id);
+        if (living.soak(px, pz, 5, 0.3) > 5) this.mix('Steam', at);
+        // It breaks up the ice it meets and carries the cold along with it.
+        if (living.iceAt(px, pz) > 0.45 && now - s.surge.born > 1.2) {
+          this.ice.shatter(at, 5.5, 0.25, 0.2);
+          if (!s.cold) { s.cold = true; this.mix('Ice tide', at); }
+        }
+        if (s.cold) {
+          this.emit('frost', at, 5.5, dir, -1, false, s.id + 0.5);
+          this.w.particles.emit({ at, count: 3, spread: 3, velocity: v2.set(dx * 6, 2, dz * 6), scatter: 1.5, life: 1.6, size: 1.5, grow: 1.4, look: 'mist', color: [0.84, 0.96, 1], alpha: 0.35 });
+        }
+        if (s.volt) this.emit('bolt', at, 5, dir, -1, false, s.id + 0.25);
       }
+      // Current runs along a charged crest.
+      if (s.volt) for (let i = 1; i < ends.length; i++) this.lightning.arc(v.copy(ends[i - 1]!).setY(ends[i - 1]!.y + 0.8), v2.copy(ends[i]!).setY(ends[i]!.y + 0.8), 0.45, 1.1, 0.13, 0.3);
       return true;
     });
   }
@@ -250,10 +330,12 @@ export class Powers {
   /** Moves everything visible. Call once bodies are in their drawn places. */
   draw(dt: number) {
     const { player, creature } = this.w;
-    this.ice.update(dt); this.whirlwinds.update(dt); this.breakers.update(dt, player.position);
+    this.ice.update(); this.whirlwinds.update(dt); this.breakers.update(dt, player.position);
     this.lightning.update(dt, creature.chest.clone());
     this.light.position.copy(this.lightAt).setY(this.lightAt.y + 3.5);
-    this.light.intensity = this.lightning.glow * 260;
+    const glow = this.lightning.glow * 260, burn = Math.min(90, this.w.living.fires * 3) * (0.85 + Math.random() * 0.3);
+    this.light.intensity = Math.max(glow, burn);
+    if (burn > glow) { this.light.position.copy(this.w.living.blaze).setY(this.w.living.blaze.y + 2.5); this.light.color.setHex(0xff8a3a); } else this.light.color.setHex(0x8fb8ff);
   }
 }
 const v = new Vector3(), v2 = new Vector3(), at0 = new Vector3();

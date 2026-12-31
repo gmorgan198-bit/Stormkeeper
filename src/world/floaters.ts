@@ -7,6 +7,7 @@ import { rng } from '../core/math';
 import { RAPIER, groups, type Actor, type Physics } from '../physics';
 import { applyBuoyancy } from './buoyancy';
 import { ISLES, terrainHeight } from './layout';
+import type { Living } from './living';
 import type { Sea } from './sea';
 import { paint } from './terrain';
 
@@ -48,7 +49,7 @@ export class Floaters {
   kinds: Kind[] = [];
   private homes = new Map<Actor, Vector3>();
 
-  constructor(scene: Scene, private physics: Physics, private sea: Sea, grain: Texture) {
+  constructor(scene: Scene, private physics: Physics, private sea: Sea, living: Living, grain: Texture) {
     const material = new MeshLambertMaterial({ vertexColors: true, map: grain });
     const r = rng(91);
     const spots: Vector3[] = [];
@@ -76,7 +77,7 @@ export class Floaters {
     add(barrel(), 7, () => RAPIER.ColliderDesc.cylinder(0.55, 0.45), [[0, -0.45, 0], [0, 0.45, 0], [0.3, 0, 0], [-0.3, 0, 0]], 2.2, 0.9);
     add(log(), 5, () => RAPIER.ColliderDesc.capsule(1.45, 0.34).setRotation({ x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 }), [[-1.5, 0, 0], [-0.5, 0, 0], [0.5, 0, 0], [1.5, 0, 0]], 1.7, 0.7);
     add(buoy(), 4, () => RAPIER.ColliderDesc.cylinder(0.3, 0.6).setTranslation(0, -0.1, 0), square(0.5, -0.1), 2.6, 0.8);
-    physics.onStep.push((dt) => { for (const a of physics.actors) applyBuoyancy(a, sea, dt); });
+    physics.onStep.push((dt) => { for (const a of physics.actors) applyBuoyancy(a, sea, dt, living); });
   }
 
   *all() { for (const k of this.kinds) yield* k.actors; }

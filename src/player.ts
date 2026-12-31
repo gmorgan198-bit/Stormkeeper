@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { angleDelta, clamp, damp } from './core/math';
 import { RAPIER, groups, rayGroups, type Physics } from './physics';
 import { keepInWorld, terrainHeight } from './world/layout';
+import type { Living } from './world/living';
 import type { Sea } from './world/sea';
 
 export type Motion = 'ground' | 'air' | 'glide' | 'skim' | 'swim';
@@ -25,7 +26,7 @@ export class Player {
   /** Pushes from powers and waves; fades by itself. */
   impulse = new Vector3();
   speedScale = 1;
-  /** Standing on ice: slow to start, slow to stop. */
+  /** Standing on ice: quick, and a little slow to turn or stop. */
   slip = false;
   private control: RAPIER.KinematicCharacterController;
   private prev = new Vector3();
@@ -37,7 +38,7 @@ export class Player {
   private jumpHeld = false;
   private wish = { x: 0, z: 0, m: 0 };
 
-  constructor(private physics: Physics, private sea: Sea, spawn: Vector3) {
+  constructor(private physics: Physics, private sea: Sea, private living: Living, spawn: Vector3) {
     this.body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
     this.collider = physics.world.createCollider(
       RAPIER.ColliderDesc.capsule(HALF, RADIUS).setCollisionGroups(groups('player')).setFriction(0.2), this.body);
@@ -80,7 +81,8 @@ export class Player {
     this.lastSea = s.y;
     const pushX = s.pushX, pushZ = s.pushZ, seaY = s.y;
     const foot = p.y - FOOT;
-    const overWater = seaY > terrainHeight(p.x, p.z) + 0.25;
+    const ice = this.living.footing(p.x, p.z, seaY), onIce = ice !== null && ice > terrainHeight(p.x, p.z);
+    const overWater = !onIce && seaY > terrainHeight(p.x, p.z) + 0.25;
     const wasAir = this.motion === 'air' || this.motion === 'glide';
     const grounded = this.motion === 'ground';
     const touching = overWater && foot < seaY + (this.motion === 'skim' ? 0.35 : 0.05) && !(wasAir && v.y > seaRise + 1) && !grounded;
@@ -95,12 +97,12 @@ export class Player {
       max = quick ? SKIM * this.speedScale : SWIM + 3.5 * this.wish.m; accel = quick ? 30 : 16;
     } else if (!grounded) accel = 26;
     else if (wading) max *= 0.75;
-    if (this.slip) { accel = 17; max *= 1.15; }
+    if (this.slip) { accel = 34; max *= 1.12; }
     // Squared response gives fine control near the centre of the stick.
     const m = this.wish.m, k = m > 0 ? (max * (0.35 * m + 0.65 * m * m)) / m : 0;
     const tx = this.wish.x * k, tz = this.wish.z * k;
     const dx = tx - v.x, dz = tz - v.z, d = Math.hypot(dx, dz);
-    const a = (m > 0.05 ? accel : this.slip ? 3.5 : grounded ? 48 : water ? 10 : 8) * dt;
+    const a = (m > 0.05 ? accel : this.slip ? 11 : grounded ? 48 : water ? 10 : 8) * dt;
     if (d > 0) { const f = Math.min(1, a / d); v.x += dx * f; v.z += dz * f; }
 
     // Vertical motion
@@ -151,6 +153,17 @@ export class Player {
       this.motion = 'air';
       if (v.y < 0) v.y = 0;
     }
+    // Ice carries weight like ground does, and lifts out whoever it forms around or who swims up to it.
+    const under = this.living.footing(p.x, p.z, this.sea.sample(p.x, p.z).y);
+    this.slip = false;
+    if (under !== null && under > terrainHeight(p.x, p.z) && v.y <= 0.5) {
+      const gap = p.y - FOOT - under;
+      if (gap < (grounded ? 0.35 : 0.02)) {
+        if (wasAir) this.events.landed = Math.max(this.events.landed, -v.y);
+        p.y = gap < -0.4 ? Math.min(under + FOOT, p.y + 8 * dt) : under + FOOT;
+        this.motion = 'ground'; v.y = -1.5; this.slip = true;
+      }
+    } else if (this.motion === 'ground') this.slip = this.living.iceAt(p.x, p.z) > 0.6;
     if (v.y > 0 && c.y < move.y * 0.3) v.y = Math.min(v.y, 1);
     // Running into a wall sheds speed rather than storing it.
     if (Math.abs(c.x) < Math.abs(move.x) * 0.3) v.x *= 0.8;

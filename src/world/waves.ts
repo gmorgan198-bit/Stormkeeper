@@ -6,6 +6,7 @@ import type { Sea, SeaSample } from './sea';
 export const WAVES = 8;
 export const SURGES = 4;
 export const ICES = 5;
+export const SPOUTS = 2;
 
 /**
  * THE wave function. This text is the only definition of the sea surface: it is pasted into the water
@@ -59,6 +60,23 @@ const WAVE_BODY = `
       }
     }
   }
+  // Whirlwinds draw the sea up into a spinning mound with a moat around it.
+  for (int i = 0; i < SPOUT_COUNT; i++) {
+    if (uSpout[i].w > 0.0) {
+      float ax = (x - uSpout[i].x) / uSpout[i].z; float az = (z - uSpout[i].y) / uSpout[i].z;
+      float rr = ax * ax + az * az;
+      if (rr < 14.0) {
+        float amp = uSpout[i].w * thaw;
+        float peak = 1.4 * exp(-2.4 * rr); float moat = 0.4 * exp(-0.5 * rr);
+        float slope = 2.0 * amp * (0.5 * moat - 2.4 * peak) / uSpout[i].z;
+        dy += amp * (peak - moat);
+        sx += ax * slope; sz += az * slope;
+        pinch += 0.09 * amp * peak;
+        gx += (az * 1.5 - ax * 0.5) * amp * moat * 2.0; gz += (0.0 - ax * 1.5 - az * 0.5) * amp * moat * 2.0;
+        hush *= 1.0 - 0.7 * min(1.0, peak);
+      }
+    }
+  }
   // Trochoidal swell: points gather at crests, which sharpens them.
   float calm = lee * thaw * hush;
   for (int i = 0; i < WAVE_COUNT; i++) {
@@ -73,17 +91,17 @@ const WAVE_BODY = `
   }
 `;
 
-const NAMES = ['uWaveA', 'uWaveB', 'uSurgeA', 'uSurgeB', 'uIsles', 'uIce'] as const;
+const NAMES = ['uWaveA', 'uWaveB', 'uSurgeA', 'uSurgeB', 'uIsles', 'uIce', 'uSpout'] as const;
 type WaveParams = Record<(typeof NAMES)[number], Vector4[]>;
 
 const withCounts = (s: string) => s.replaceAll('ISLE_COUNT', `${ISLES.length}`).replaceAll('ICE_COUNT', `${ICES}`)
-  .replaceAll('SURGE_COUNT', `${SURGES}`).replaceAll('WAVE_COUNT', `${WAVES}`);
+  .replaceAll('SPOUT_COUNT', `${SPOUTS}`).replaceAll('SURGE_COUNT', `${SURGES}`).replaceAll('WAVE_COUNT', `${WAVES}`);
 
 /** GLSL: void stormWave(x, z, lod, out displacement, out slope, out pinch, out push). */
 export const WAVE_GLSL = `
 uniform vec4 uWaveA[${WAVES}]; uniform vec4 uWaveB[${WAVES}];
 uniform vec4 uSurgeA[${SURGES}]; uniform vec4 uSurgeB[${SURGES}];
-uniform vec4 uIsles[${ISLES.length}]; uniform vec4 uIce[${ICES}];
+uniform vec4 uIsles[${ISLES.length}]; uniform vec4 uIce[${ICES}]; uniform vec4 uSpout[${SPOUTS}];
 void stormWave(float x, float z, float lod, out vec3 oDisp, out vec2 oSlope, out float oPinch, out vec2 oPush) {
 ${withCounts(WAVE_BODY)}
   oDisp = vec3(dx, dy, dz); oSlope = vec2(sx, sz); oPinch = pinch; oPush = vec2(gx, gz);
@@ -93,7 +111,7 @@ type WaveFn = (x: number, z: number, lod: number, p: WaveParams, out: Float64Arr
 const evaluate: WaveFn = (() => {
   const js = withCounts(WAVE_BODY).replace(/\b(?:float|int) (\w+) =/g, 'let $1 =');
   const make = new Function('smoothstep', `
-    const { sin, cos, exp, abs, sqrt, max } = Math;
+    const { sin, cos, exp, abs, sqrt, max, min } = Math;
     return function stormWave(x, z, lod, p, out) {
       const { ${NAMES.join(', ')} } = p;
       ${js}
@@ -104,7 +122,7 @@ const evaluate: WaveFn = (() => {
 
 const vec4s = (n: number) => Array.from({ length: n }, () => new Vector4());
 const blank = (): WaveParams => ({
-  uWaveA: vec4s(WAVES), uWaveB: vec4s(WAVES), uSurgeA: vec4s(SURGES), uSurgeB: vec4s(SURGES), uIce: vec4s(ICES),
+  uWaveA: vec4s(WAVES), uWaveB: vec4s(WAVES), uSurgeA: vec4s(SURGES), uSurgeB: vec4s(SURGES), uIce: vec4s(ICES), uSpout: vec4s(SPOUTS),
   uIsles: ISLES.map((i) => new Vector4(i.x, i.z, i.r * 0.92, i.r + 34)),
 });
 
@@ -113,7 +131,8 @@ export interface Surge {
   speed: number; amp: number; width: number; half: number;
   born: number; life: number; rise: number;
 }
-export interface IcePatch { x: number; z: number; radius: number; born: number; life: number; dx: number; dz: number }
+/** Water held still under ice. The ice itself is in living.ts. */
+export interface IcePatch { x: number; z: number; radius: number; born: number; life: number }
 
 const TAU = Math.PI * 2;
 const G = 9.81;
@@ -126,8 +145,8 @@ export class WaveField implements Sea {
   surges: Surge[] = [];
   ices: IcePatch[] = [];
   gpu = blank();
-  /** For drawing only: direction of growth and age of each frozen patch. */
-  iceGrowth = vec4s(ICES);
+  /** Where whirlwinds pull the sea up: x, z, radius, height. */
+  spouts = vec4s(SPOUTS);
   private sim = blank();
   private now = 0;
   private level = 0.15;
@@ -154,10 +173,7 @@ export class WaveField implements Sea {
     this.fill(this.sim, now);
   }
   /** Writes the uniforms for the moment being drawn. */
-  present(time: number) {
-    this.fill(this.gpu, time);
-    this.iceGrowth.forEach((g, i) => { const s = this.ices[i]; if (s) g.set(s.dx, s.dz, time - s.born, 0); });
-  }
+  present(time: number) { this.fill(this.gpu, time); }
 
   addSurge(s: Omit<Surge, 'born'>) {
     if (this.surges.length >= SURGES) this.surges.splice(this.surges.findIndex((o) => o.amp < 5) >>> 0, 1);
@@ -165,9 +181,9 @@ export class WaveField implements Sea {
     this.surges.push(surge);
     return surge;
   }
-  addIce(x: number, z: number, radius: number, life: number, dx = 0, dz = 1) {
+  addIce(x: number, z: number, radius: number, life: number) {
     if (this.ices.length >= ICES) this.ices.shift();
-    const ice = { x, z, radius, life, dx, dz, born: this.now };
+    const ice = { x, z, radius, life, born: this.now };
     this.ices.push(ice);
     return ice;
   }
@@ -200,6 +216,7 @@ export class WaveField implements Sea {
       const s = this.ices[i];
       if (s) p.uIce[i]!.set(s.x, s.z, s.radius, clamp(WaveField.iceStrength(s, t), 0, 1)); else p.uIce[i]!.set(0, 0, 1, 0);
     }
+    this.spouts.forEach((s, i) => { p.uSpout[i]!.copy(s); if (s.z <= 0) p.uSpout[i]!.set(0, 0, 1, 0); });
   }
 
   /** Raw evaluation at a rest position, for tests. */

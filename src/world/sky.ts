@@ -11,9 +11,8 @@ export const env = {
   uTime: { value: 0 },
   /** Up to two whirlwinds: x, z, radius, strength. */
   uWhirl: { value: [new Vector4(0, 0, 1, 0), new Vector4(0, 0, 1, 0)] },
-  /** Frozen ground: centre x, z, how far the frost has run from its caster, strength. Then where the caster stood. */
-  uFrost: { value: [new Vector4(), new Vector4()] },
-  uFrostFrom: { value: [new Vector4(), new Vector4()] },
+  /** The state of land and sea, from living.ts. */
+  uLiving: { value: null as Texture | null },
   uNoise: { value: null as Texture | null },
 };
 

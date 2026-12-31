@@ -12,7 +12,7 @@ const LIFE = 7.5, STREAMS = 6;
 interface Roller { surge: Surge | null; mesh: Mesh<BufferGeometry, ShaderMaterial>; spray: number }
 
 /** Colour of a thin wall of moving water, matching the sea it rises from. */
-const BODY = `
+export const BODY = `
   uniform sampler2D uDetail; uniform float uTime; ${SKY_GLSL}
   vec3 waterWall(vec3 N, vec3 V, vec2 flow, float thin, float foam) {
     vec2 d = texture2D(uDetail, flow * vec2(0.16, 0.10)).rg - 0.5;

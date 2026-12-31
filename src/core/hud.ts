@@ -106,7 +106,7 @@ export class Hud {
     el('p', '', this.title, 'Water, wind, ice and lightning answer to you.');
     this.play = this.button(this.title, 'Loading', 'primary', () => on.start()) as HTMLButtonElement;
     this.play.disabled = true;
-    el('small', '', this.title, 'Left thumb moves. Right thumb looks. Hold jump to glide.');
+    el('small', '', this.title, 'Left thumb moves. Right thumb looks. Hold jump to glide. Powers mix with each other.');
     this.applySettings();
   }
 

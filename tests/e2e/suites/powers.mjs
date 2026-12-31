@@ -40,25 +40,34 @@ export default async function powers({ g, check }) {
   let after = await bodies(1);
   check('surge raises a wave that carries bodies', amp > 1.8 && after[0][2] - before[0][2] > 4, `crest ${amp.toFixed(2)}, body ${before[0][2].toFixed(1)} -> ${after[0][2].toFixed(1)}`);
 
-  // Ice
-  const plates = () => read(() => window.game.physics.actors.filter((a) => a.body.isKinematic()).length);
-  const solid = await plates();
+  // Ice, met the way a player meets it: from the water.
   await setup([]);
-  await g.page.evaluate(() => { const G = window.game; G.player.place(G.player.position.clone().set(0, 2, 56)); });
+  await read(() => { const G = window.game; G.player.place(G.player.position.clone().set(0, 0.5, 78)); });
+  await g.step(1.2);
+  const frozen = () => read(() => { const G = window.game; let n = 0; for (let x = -16; x <= 16; x++) for (let z = 64; z <= 104; z++) if (G.living.iceAt(x, z) > 0.35) n++; return n; });
+  const state = () => read(() => { const { player: p, waves, living } = window.game, { x, y, z } = p.position; return { motion: p.motion, slip: p.slip, z: +z.toFixed(1), above: +(y - waves.sample(x, z).y).toFixed(2), ice: +living.iceAt(x, z).toFixed(2) }; });
+  const swam = (await state()).motion;
   await tap('frost'); await g.step(1.1);
-  const some = (await plates()) - solid;
+  const some = await frozen();
   await g.step(2.4);
-  const all = (await plates()) - solid;
-  check('ice creeps outward', some > 0 && some < all * 0.7 && all > 12, `${some} then ${all} plates`);
-  await g.page.evaluate(() => { const G = window.game, i = G.waves.ices[0]; G.player.place(G.player.position.clone().set(i.x, 4, i.z)); });
-  await g.step(1.5); await g.shot('power-frost');
-  const ice = await read(() => ({ motion: window.game.player.motion, y: window.game.player.position.y, slip: window.game.player.slip }));
-  check('ice holds the player and is slippery', ice.motion === 'ground' && ice.y > 0.8 && ice.slip, JSON.stringify(ice));
-  await g.step(10.5);
-  const loose = await read(() => window.game.physics.actors.filter((a) => a.body.isDynamic() && a.draft > 0.7 && a.draft < 0.72).map((a) => a.position.y));
-  check('ice breaks into plates that float', loose.length > 12 && loose.filter((y) => y > -1.2).length > loose.length * 0.9, `${loose.length} plates, lowest ${Math.min(...loose).toFixed(2)}`);
+  const all = await frozen(), raised = await state();
+  check('ice creeps outward', some > 0 && some < all * 0.7 && all > 200, `${some} then ${all} square metres`);
+  check('ice lifts out a swimmer', swam === 'swim' && raised.motion === 'ground' && raised.above > 0.9 && raised.slip, `${swam}, then ${JSON.stringify(raised)}`);
+  await g.shot('power-frost');
+  await read(() => { const G = window.game; G.player.place(G.player.position.clone().set(0, 0.3, 70.5)); });
+  await g.step(0.3);
+  const outside = await state(), steps = [];
+  await g.page.keyboard.down('w');
+  for (let i = 0; i < 9; i++) { await g.step(0.25); steps.push(await state()); }
+  await g.page.keyboard.up('w');
+  const walked = steps.filter((s) => s.ice > 0.5);
+  check('a swimmer can climb onto the ice and run across it', outside.motion === 'swim' && walked.length > 3 && walked.slice(1).every((s) => s.motion === 'ground' && s.above > 0.9), JSON.stringify(steps.map((s) => [s.z, s.motion, s.above])));
+  await read(() => { const G = window.game; G.player.place(G.player.position.clone().set(0, 3, 86)); });
   await g.step(9);
-  check('ice melts away', (await plates()) === solid && await read(() => window.game.waves.ices.length === 0));
+  const later = await state();
+  check('the ice lasts', later.motion === 'ground' && later.ice > 0.9, JSON.stringify(later));
+  await g.step(17);
+  check('ice melts away', (await frozen()) < all * 0.1 && await read(() => window.game.player.motion === 'swim' && window.game.waves.ices.length === 0), `${await frozen()} left`);
 
   // Lightning
   await setup([[0, 62], [4, 66]]);

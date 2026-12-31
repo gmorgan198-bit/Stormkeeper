@@ -39,6 +39,9 @@ export class Gloomlings {
   defeated = 0;
   /** Air speed at a place, and how firmly it holds (0..1). */
   wind: (p: Vector3, out: Vector3) => number = () => 0;
+  /** Places where the air itself burns, and wet ground that carries current. */
+  burns: (p: Vector3) => boolean = () => false;
+  live: (p: Vector3) => boolean = () => false;
   private mesh: InstancedMesh;
   private time = 0;
 
@@ -80,7 +83,7 @@ export class Gloomlings {
   hit(h: Hit) {
     for (const g of this.list) {
       if (!g.alive || g.lastHit === h.id || !reaches(h, g.position, 0.9)) continue;
-      if (h.conducted && (terrainHeight(g.position.x, g.position.z) > 0 || g.frozen > 0)) continue;
+      if (h.conducted && ((terrainHeight(g.position.x, g.position.z) > 0 && !this.live(g.position)) || g.frozen > 0)) continue;
       g.lastHit = h.id;
       const brittle = g.frozen > 0;
       switch (h.kind) {
@@ -132,7 +135,8 @@ export class Gloomlings {
         if (p.y < floor + 0.5) p.y = floor + 0.5;
         g.yaw += angleDelta(g.yaw, Math.atan2(HEART.x - p.x, HEART.z - p.z)) * damp(6, dt);
       }
-      this.touch(g);
+      if (this.burns(p) && (g.hp -= dt * 1.3) <= 0) this.kill(g);
+      if (g.alive) this.touch(g);
       const age = Math.min(1, (this.time - g.born) / 0.6), k = g.size * age;
       if (!g.alive) { this.mesh.setMatrixAt(i, hidden); return; }
       this.mesh.setMatrixAt(i, m.compose(p, q.setFromAxisAngle(up1, g.yaw), scale.set(k, k * (1 + Math.sin(this.time * 6 + i) * 0.05), k)));
