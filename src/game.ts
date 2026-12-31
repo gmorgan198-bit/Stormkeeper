@@ -1,5 +1,5 @@
 import {
-  ACESFilmicToneMapping, CapsuleGeometry, Mesh, MeshLambertMaterial, PCFShadowMap, PlaneGeometry, Scene, Vector3, WebGLRenderer,
+  CapsuleGeometry, Mesh, MeshLambertMaterial, NeutralToneMapping, PCFShadowMap, Scene, Vector3, WebGLRenderer,
 } from 'three';
 import { FollowCamera } from './core/camera';
 import { errorText, showError } from './core/errors';
@@ -10,9 +10,13 @@ import { PROFILES, loadSettings, saveSettings } from './core/settings';
 import { Physics } from './physics';
 import { Player } from './player';
 import { SPAWN, terrainHeight } from './world/layout';
+import { Floaters } from './world/floaters';
+import { Particles } from './world/particles';
 import { Sky } from './world/sky';
 import { Terrain } from './world/terrain';
 import { groundGrain, waterDetail } from './world/textures';
+import { Water } from './world/water';
+import { WaveField } from './world/waves';
 
 export class Game {
   settings = loadSettings();
@@ -25,15 +29,22 @@ export class Game {
   camera!: FollowCamera;
   sky!: Sky;
   terrain!: Terrain;
+  waves!: WaveField;
+  water!: Water;
+  particles!: Particles;
+  floaters!: Floaters;
   paused = false;
   playing = false;
   private fps = new FpsMeter();
   private last = 0;
   private avatar!: Mesh;
+  private waterSegments = 0;
+  private rogue = 14;
+  private spray = 0;
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMapping = NeutralToneMapping;
     this.renderer.shadowMap.type = PCFShadowMap;
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); showError('The graphics context was lost. Reload to continue.'); });
     this.hud = new Hud(ui, [], this.settings, {
@@ -53,13 +64,16 @@ export class Game {
     this.physics = await Physics.create();
     const detail = waterDetail();
     this.sky = new Sky(this.scene, detail, this.profile.shadows);
-    this.terrain = new Terrain(this.scene, this.physics, groundGrain());
-    const flat = { y: 0, nx: 0, nz: 0, pushX: 0, pushZ: 0 };
-    const sea = { sample: () => flat };
-    const plane = new Mesh(new PlaneGeometry(1200, 1200).rotateX(-Math.PI / 2), new MeshLambertMaterial({ color: 0x1f7f9c }));
-    this.scene.add(plane);
-    this.player = new Player(this.physics, sea, this.spawnPoint());
-    this.camera = new FollowCamera(this.physics, sea);
+    const grain = groundGrain();
+    this.terrain = new Terrain(this.scene, this.physics, grain);
+    this.waves = new WaveField();
+    this.physics.onStep.push((dt) => this.waves.advance(dt, this.physics.time));
+    this.waterSegments = this.profile.waterSegments;
+    this.water = new Water(this.scene, this.waves, detail, this.profile.waterSegments);
+    this.particles = new Particles(this.scene);
+    this.floaters = new Floaters(this.scene, this.physics, this.waves, grain);
+    this.player = new Player(this.physics, this.waves, this.spawnPoint());
+    this.camera = new FollowCamera(this.physics, this.waves);
     this.avatar = new Mesh(new CapsuleGeometry(0.35, 1.1), new MeshLambertMaterial({ color: 0x2b4f9c }));
     this.avatar.castShadow = true;
     this.scene.add(this.avatar);
@@ -80,6 +94,8 @@ export class Game {
     this.renderer.shadowMap.enabled = this.profile.shadows;
     this.sky.setShadows(this.profile.shadows);
     this.terrain.setGrass(this.profile.grass);
+    this.particles.setLimit(this.profile.particles);
+    if (this.waterSegments !== this.profile.waterSegments) this.water.setSegments((this.waterSegments = this.profile.waterSegments));
     this.resize();
   }
 
@@ -113,6 +129,42 @@ export class Game {
     this.avatar.position.copy(this.player.position);
     this.avatar.rotation.y = this.player.facing;
     this.camera.update(dt, this.player.position, this.player.velocity, this.input.takeLook(), this.input.lookIdle);
+    this.floaters.update();
+    this.wake(dt);
+    this.rogueWaves(dt);
+    this.particles.setViewport(this.renderer.domElement.height, this.camera.camera.fov);
+    this.particles.update(dt);
+    this.water.update(dt, this.physics.displayTime, this.camera.camera.position);
     this.sky.update(dt, this.physics.displayTime, this.player.position, this.camera.camera.position);
   }
+
+  /** Every so often a giant wave crosses the open sea. */
+  private rogueWaves(dt: number) {
+    if ((this.rogue -= dt) > 0) return;
+    this.rogue = 34;
+    this.giantWave(Math.random() * 1.2 - 0.6, 7.5);
+  }
+
+  /** Sends a giant wave towards the main island. Heading 0 comes from the open south. */
+  giantWave(heading: number, amp: number) {
+    const dx = Math.sin(heading), dz = -Math.cos(heading);
+    return this.waves.addSurge({ x: -dx * 190, z: -dz * 190, dx, dz, speed: 15, amp, width: 15, half: 130, rise: 4, life: 27 });
+  }
+
+  /** Spray and splashes around the player. */
+  private wake(dt: number) {
+    const p = this.player, e = p.events;
+    const sea = this.waves.sample(p.position.x, p.position.z).y;
+    if (e.splashed > 2) {
+      this.particles.emit({ at: tmp.set(p.position.x, sea, p.position.z), count: 10 + e.splashed * 2, spread: 0.5, velocity: tmp2.set(0, 2 + e.splashed * 0.25, 0), scatter: 2.4, gravity: 12, life: 0.8, size: 0.3, color: [0.85, 0.95, 1] });
+    }
+    if (p.motion === 'skim') {
+      this.spray += dt * 46;
+      const n = Math.floor(this.spray);
+      this.spray -= n;
+      if (n) this.particles.emit({ at: tmp.set(p.position.x, sea + 0.1, p.position.z), count: n, spread: 0.3, velocity: tmp2.copy(p.velocity).multiplyScalar(0.25).setY(2.4), scatter: 1.5, gravity: 11, life: 0.7, size: 0.26, grow: 1.4, alpha: 0.65, color: [0.85, 0.96, 1] });
+    }
+    e.jumped = false; e.landed = 0; e.splashed = 0;
+  }
 }
+const tmp = new Vector3(), tmp2 = new Vector3();

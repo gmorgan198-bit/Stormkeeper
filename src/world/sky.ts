@@ -15,11 +15,11 @@ export const env = {
 /** GLSL sky colour by direction, without clouds: cheap enough for reflections. */
 export const SKY_GLSL = /* glsl */ `
 uniform vec3 uSunDir; uniform float uStorm; uniform float uFlash;
-vec3 horizonColor() { return mix(vec3(0.80, 0.80, 0.74), vec3(0.24, 0.33, 0.40), uStorm); }
+vec3 horizonColor() { return mix(vec3(0.96, 0.76, 0.58), vec3(0.25, 0.36, 0.42), uStorm); }
 vec3 skyColor(vec3 d) {
   float h = max(d.y, 0.0);
-  vec3 top = mix(vec3(0.07, 0.25, 0.52), vec3(0.035, 0.075, 0.14), uStorm);
-  vec3 mid = mix(vec3(0.30, 0.57, 0.74), vec3(0.11, 0.18, 0.25), uStorm);
+  vec3 top = mix(vec3(0.045, 0.21, 0.50), vec3(0.035, 0.075, 0.14), uStorm);
+  vec3 mid = mix(vec3(0.27, 0.56, 0.74), vec3(0.11, 0.18, 0.25), uStorm);
   vec3 c = mix(horizonColor(), mid, smoothstep(0.0, 0.22, h));
   c = mix(c, top, smoothstep(0.12, 0.75, h));
   float s = max(dot(d, uSunDir), 0.0);
@@ -52,10 +52,10 @@ export class Sky {
             if (d.y > 0.01) {
               vec2 p = d.xz / (d.y + 0.16);
               float n = texture2D(uNoise, p * 0.055 + uTime * 0.0016).a * 0.62 + texture2D(uNoise, p * 0.17 - uTime * 0.0024).a * 0.38;
-              float cover = mix(0.56, 0.38, uStorm);
-              float m = smoothstep(cover, cover + 0.17, n) * smoothstep(0.01, 0.16, d.y);
+              float cover = mix(0.46, 0.34, uStorm);
+              float m = smoothstep(cover, cover + 0.13, n) * smoothstep(0.01, 0.16, d.y);
               float lit = texture2D(uNoise, p * 0.055 + uTime * 0.0016 + uSunDir.xz * 0.02).a;
-              vec3 cloud = mix(vec3(1.0, 0.93, 0.84), vec3(0.50, 0.60, 0.72), smoothstep(0.35, 0.75, lit));
+              vec3 cloud = mix(vec3(1.0, 0.93, 0.83), vec3(0.62, 0.62, 0.74), smoothstep(0.42, 0.66, lit));
               cloud = mix(cloud, vec3(0.13, 0.18, 0.25) + (0.6 - lit) * 0.18, uStorm);
               cloud += uFlash * vec3(0.6, 0.75, 1.0) * n;
               c = mix(c, cloud, m * 0.88);
@@ -90,7 +90,7 @@ export class Sky {
     this.sun.intensity = 3.1 - 2.0 * s + f * 2.5;
     this.sun.color.setRGB(1, 0.86 + 0.06 * s, 0.68 + 0.28 * s);
     this.hemi.intensity = 1.5 - 0.35 * s + f * 2;
-    this.fog.color.copy(tmp.setRGB(0.80 - 0.56 * s, 0.80 - 0.47 * s, 0.74 - 0.34 * s));
+    this.fog.color.copy(tmp.setRGB(0.96 - 0.71 * s, 0.76 - 0.40 * s, 0.58 - 0.16 * s));
     this.fog.near = 90 - 50 * s; this.fog.far = 520 - 140 * s;
     this.dome.position.copy(eye);
     // Snap the shadow box to whole texels so that shadow edges do not crawl.

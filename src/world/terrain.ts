@@ -16,7 +16,7 @@ const PALETTE = {
 function colorAt(x: number, y: number, z: number, ny: number, out: Color) {
   const n = fbm(x * 0.11 + 3, z * 0.11 + 8, 3);
   if (y < -0.4) return out.copy(PALETTE.wet).lerp(PALETTE.deep, smoothstep(-0.4, -7, y));
-  out.copy(PALETTE.wet).lerp(PALETTE.sand, smoothstep(0.05, 0.9, y));
+  out.copy(PALETTE.wet).lerp(PALETTE.sand, smoothstep(0.0, 0.5, y));
   const g = smoothstep(1.5, 2.4, y + (n - 0.5) * 1.6);
   const grass = tmpC.copy(PALETTE.grass).lerp(n > 0.5 ? PALETTE.lush : PALETTE.dry, Math.abs(n - 0.5) * 2.2);
   out.lerp(grass, g);
@@ -80,7 +80,8 @@ function palmGeometry() {
     const g = new BufferGeometry();
     g.setAttribute('position', new BufferAttribute(new Float32Array(verts), 3));
     g.setAttribute('uv', new BufferAttribute(new Float32Array((verts.length / 3) * 2), 2));
-    g.computeVertexNormals();
+    // Mostly upward normals keep the undersides bright, as if light passed through the leaf.
+    g.setAttribute('normal', new BufferAttribute(new Float32Array(verts.map((_, k) => [Math.cos(yaw) * 0.35, 0.9, Math.sin(yaw) * 0.35][k % 3]!)), 3));
     paint(g, (x, _y, z) => C(0x3c8f4a).lerp(C(0x9bc85a), Math.min(1, Math.hypot(x - bend(H), z) / 3)));
     parts.push(g);
   }
