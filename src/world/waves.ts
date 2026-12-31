@@ -212,7 +212,9 @@ export class WaveField implements Sea {
     }
     const n = Math.max(0.25, 1 - o[5]!), r = this.result;
     r.y = o[1]!; r.nx = clamp(-o[3]! / n, -2, 2); r.nz = clamp(-o[4]! / n, -2, 2);
-    r.pushX = o[6]! * 1.15; r.pushZ = o[7]! * 1.15;
+    // Small surges carry things proportionally further than giant ones.
+    const g = 1.1 + 2.6 / (1 + Math.hypot(o[6]!, o[7]!) * 0.3);
+    r.pushX = o[6]! * g; r.pushZ = o[7]! * g;
     return r;
   }
 }

@@ -9,7 +9,9 @@
   shader and physics. A test renders it on the GPU and compares: largest difference under 1 mm. Trochoidal swell,
   travelling giant waves, sheltered shallows, foam, shoreline wash, depth colour, light through crests. Crates,
   barrels, logs and buoys float, tilt and get carried. The player skims at speed and swims when slow.
-- [ ] 3. Four powers
+- [x] **3. Four powers.** Surge raises a real wave that sweeps the sea and carries bodies, or drenches a cone on
+  land. Gale shoves things and lifts the caster. Frost freezes a walkable floe and calms the water under it. Bolt
+  seeks a target, blasts it, and spreads through water. Cooldowns show on the buttons.
 - [ ] 4. Destructible ruins
 - [ ] 5. Creature and island challenge
 - [ ] 6. Polish and performance

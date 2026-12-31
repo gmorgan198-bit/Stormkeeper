@@ -5,10 +5,13 @@ import { FollowCamera } from './core/camera';
 import { errorText, showError } from './core/errors';
 import { FpsMeter } from './core/fps';
 import { Hud } from './core/hud';
-import { Input } from './core/input';
+import { Input, POWER_IDS } from './core/input';
 import { PROFILES, loadSettings, saveSettings } from './core/settings';
 import { Physics } from './physics';
 import { Player } from './player';
+import { Floes } from './powers/floes';
+import { Fx } from './powers/fx';
+import { Powers } from './powers/powers';
 import { SPAWN, terrainHeight } from './world/layout';
 import { Floaters } from './world/floaters';
 import { Particles } from './world/particles';
@@ -33,6 +36,9 @@ export class Game {
   water!: Water;
   particles!: Particles;
   floaters!: Floaters;
+  fx!: Fx;
+  floes!: Floes;
+  powers!: Powers;
   paused = false;
   playing = false;
   private fps = new FpsMeter();
@@ -47,8 +53,8 @@ export class Game {
     this.renderer.toneMapping = NeutralToneMapping;
     this.renderer.shadowMap.type = PCFShadowMap;
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); showError('The graphics context was lost. Reload to continue.'); });
-    this.hud = new Hud(ui, [], this.settings, {
-      power: () => {}, jump: (d) => this.input.pressJump(d), start: () => this.start(),
+    this.hud = new Hud(ui, POWER_IDS, this.settings, {
+      power: (id) => this.input.pressPower(id), jump: (d) => this.input.pressJump(d), start: () => this.start(),
       pause: (open) => { this.paused = open; this.input.enabled = !open; this.input.reset(); },
       restart: () => this.restart(),
       settings: () => this.applySettings(),
@@ -74,6 +80,10 @@ export class Game {
     this.floaters = new Floaters(this.scene, this.physics, this.waves, grain);
     this.player = new Player(this.physics, this.waves, this.spawnPoint());
     this.camera = new FollowCamera(this.physics, this.waves);
+    this.fx = new Fx(this.scene);
+    this.floes = new Floes(this.scene, this.physics, this.waves, this.particles);
+    this.powers = new Powers(this);
+    this.powers.aimables.push(() => this.looseBodies());
     this.avatar = new Mesh(new CapsuleGeometry(0.35, 1.1), new MeshLambertMaterial({ color: 0x2b4f9c }));
     this.avatar.castShadow = true;
     this.scene.add(this.avatar);
@@ -87,7 +97,7 @@ export class Game {
   private spawnPoint() { return new Vector3(SPAWN.x, terrainHeight(SPAWN.x, SPAWN.z) + 1.2, SPAWN.z); }
 
   start() { this.playing = true; this.input.enabled = true; this.hud.hideTitle(); }
-  restart() { this.player.place(this.spawnPoint()); }
+  restart() { this.player.place(this.spawnPoint()); this.powers.reset(); }
 
   private applySettings() {
     saveSettings(this.settings);
@@ -124,6 +134,9 @@ export class Game {
     this.input.poll(dt);
     const w = this.camera.toWorld(this.input.move.x, this.input.move.y);
     this.player.setIntent(w.x, w.z, this.input.takeJump(), this.input.jumpHeld);
+    for (let id = this.input.takePower(); id; id = this.input.takePower()) this.powers.cast(id, w);
+    this.powers.update(dt);
+    for (const id of POWER_IDS) this.hud.cooldown(id, this.powers.ready[id]);
     this.physics.update(dt);
     this.player.interpolate();
     this.avatar.position.copy(this.player.position);
@@ -132,11 +145,14 @@ export class Game {
     this.floaters.update();
     this.wake(dt);
     this.rogueWaves(dt);
+    this.fx.update(dt, this.camera.camera.position);
     this.particles.setViewport(this.renderer.domElement.height, this.camera.camera.fov);
     this.particles.update(dt);
     this.water.update(dt, this.physics.displayTime, this.camera.camera.position);
     this.sky.update(dt, this.physics.displayTime, this.player.position, this.camera.camera.position);
   }
+
+  private *looseBodies() { for (const a of this.floaters.all()) yield { position: a.position, priority: 0 }; }
 
   /** Every so often a giant wave crosses the open sea. */
   private rogueWaves(dt: number) {

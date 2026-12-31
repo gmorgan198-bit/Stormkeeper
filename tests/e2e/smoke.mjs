@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { open } from './harness.mjs';
+import powers from './smoke-powers.mjs';
 import water from './smoke-water.mjs';
 
 const g = await open();
@@ -40,6 +41,7 @@ try {
   await g.step(1.5);
   await g.shot('play');
   await water({ g, check, state });
+  await powers({ g, check });
   await g.page.tap('.gear');
   await g.shot('menu');
   await g.page.locator('.toggle input').first().click();

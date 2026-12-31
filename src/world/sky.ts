@@ -29,7 +29,7 @@ vec3 skyColor(vec3 d) {
 
 export class Sky {
   sun = new DirectionalLight(0xffe2b8, 3.1);
-  hemi = new HemisphereLight(0xbfe0ff, 0x6a6250, 1.5);
+  hemi = new HemisphereLight(0xbfe0ff, 0x8a7f68, 2.0);
   /** 0 calm, 1 full storm. Eases towards this. */
   target = 0.15;
   private dome: Mesh;
@@ -89,7 +89,7 @@ export class Sky {
     const s = env.uStorm.value, f = env.uFlash.value;
     this.sun.intensity = 3.1 - 2.0 * s + f * 2.5;
     this.sun.color.setRGB(1, 0.86 + 0.06 * s, 0.68 + 0.28 * s);
-    this.hemi.intensity = 1.5 - 0.35 * s + f * 2;
+    this.hemi.intensity = 2.0 - 0.55 * s + f * 2;
     this.fog.color.copy(tmp.setRGB(0.96 - 0.71 * s, 0.76 - 0.40 * s, 0.58 - 0.16 * s));
     this.fog.near = 90 - 50 * s; this.fog.far = 520 - 140 * s;
     this.dome.position.copy(eye);
