@@ -15,6 +15,7 @@ import { Powers } from './powers/powers';
 import { SPAWN, terrainHeight } from './world/layout';
 import { Floaters } from './world/floaters';
 import { Particles } from './world/particles';
+import { Ruins } from './world/ruins';
 import { Sky } from './world/sky';
 import { Terrain } from './world/terrain';
 import { groundGrain, waterDetail } from './world/textures';
@@ -39,6 +40,7 @@ export class Game {
   fx!: Fx;
   floes!: Floes;
   powers!: Powers;
+  ruins!: Ruins;
   paused = false;
   playing = false;
   private fps = new FpsMeter();
@@ -83,7 +85,9 @@ export class Game {
     this.fx = new Fx(this.scene);
     this.floes = new Floes(this.scene, this.physics, this.waves, this.particles);
     this.powers = new Powers(this);
-    this.powers.aimables.push(() => this.looseBodies());
+    this.ruins = new Ruins(this.scene, this.physics, this.particles, grain);
+    this.powers.onHit.push((h) => this.ruins.hit(h));
+    this.powers.aimables.push(() => this.looseBodies(), () => this.ruins.aimables());
     this.avatar = new Mesh(new CapsuleGeometry(0.35, 1.1), new MeshLambertMaterial({ color: 0x2b4f9c }));
     this.avatar.castShadow = true;
     this.scene.add(this.avatar);
@@ -97,7 +101,7 @@ export class Game {
   private spawnPoint() { return new Vector3(SPAWN.x, terrainHeight(SPAWN.x, SPAWN.z) + 1.2, SPAWN.z); }
 
   start() { this.playing = true; this.input.enabled = true; this.hud.hideTitle(); }
-  restart() { this.player.place(this.spawnPoint()); this.powers.reset(); }
+  restart() { this.player.place(this.spawnPoint()); this.powers.reset(); this.ruins.reset(); }
 
   private applySettings() {
     saveSettings(this.settings);
@@ -105,6 +109,7 @@ export class Game {
     this.sky.setShadows(this.profile.shadows);
     this.terrain.setGrass(this.profile.grass);
     this.particles.setLimit(this.profile.particles);
+    this.ruins.limit = this.profile.debris;
     if (this.waterSegments !== this.profile.waterSegments) this.water.setSegments((this.waterSegments = this.profile.waterSegments));
     this.resize();
   }
@@ -143,6 +148,7 @@ export class Game {
     this.avatar.rotation.y = this.player.facing;
     this.camera.update(dt, this.player.position, this.player.velocity, this.input.takeLook(), this.input.lookIdle);
     this.floaters.update();
+    this.ruins.update(dt);
     this.wake(dt);
     this.rogueWaves(dt);
     this.fx.update(dt, this.camera.camera.position);

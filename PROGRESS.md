@@ -12,9 +12,16 @@
 - [x] **3. Four powers.** Surge raises a real wave that sweeps the sea and carries bodies, or drenches a cone on
   land. Gale shoves things and lifts the caster. Frost freezes a walkable floe and calms the water under it. Bolt
   seeks a target, blasts it, and spreads through water. Cooldowns show on the buttons.
-- [ ] 4. Destructible ruins
+- [x] **4. Destructible ruins.** 116 blocks on two islands. three-pinata cuts four block shapes at load; pieces become
+  Rapier convex hulls. Blocks know what holds them up, so knocking out a column drops its lintel. Frost makes
+  stone brittle. Hard landings shatter. All stone is one draw call; debris is capped and recycled.
 - [ ] 5. Creature and island challenge
 - [ ] 6. Polish and performance
+
+## Problems met and what was done
+
+- three-pinata leaves small holes in the caps of cylinders. Each piece is convex, so its surface is rebuilt from the
+  convex hull of its points. A test checks that pieces add up to the whole block.
 
 ## Could not test
 

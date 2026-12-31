@@ -58,8 +58,8 @@ export class Particles {
       fragmentShader: `varying vec4 vColor;
         void main() {
           float r = length(gl_PointCoord - 0.5) * 2.0;
+          // Colours are given in display space; converting after premultiplying would wash them out.
           gl_FragColor = vColor * smoothstep(1.0, 0.35, r);
-          #include <colorspace_fragment>
         }`,
     }));
     points.frustumCulled = false;
