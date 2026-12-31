@@ -1,0 +1,165 @@
+import { Vector3 } from 'three';
+import { angleDelta, clamp, damp } from './core/math';
+import { RAPIER, groups, rayGroups, type Physics } from './physics';
+import { keepInWorld, terrainHeight } from './world/layout';
+import type { Sea } from './world/sea';
+
+export type Motion = 'ground' | 'air' | 'glide' | 'skim' | 'swim';
+
+const HALF = 0.55, RADIUS = 0.35;
+/** Body centre to foot sole. */
+export const FOOT = HALF + RADIUS + 0.02;
+const RUN = 13, SKIM = 17, SWIM = 5.2, SKIM_MIN = 6.5;
+const GRAVITY = 27, JUMP = 11.5;
+
+/** Kinematic character: runs, double-jumps, glides, and skims over water at speed. */
+export class Player {
+  position = new Vector3();
+  velocity = new Vector3();
+  facing = Math.PI;
+  motion: Motion = 'air';
+  /** Set for one frame after the matching event. */
+  events = { jumped: false, landed: 0, splashed: 0 };
+  collider: RAPIER.Collider;
+  body: RAPIER.RigidBody;
+  /** Pushes from powers and waves; fades by itself. */
+  impulse = new Vector3();
+  speedScale = 1;
+  private control: RAPIER.KinematicCharacterController;
+  private prev = new Vector3();
+  private cur = new Vector3();
+  private jumps = 0;
+  private coyote = 0;
+  private buffer = 0;
+  private lastSea = 0;
+  private jumpHeld = false;
+  private wish = { x: 0, z: 0, m: 0 };
+
+  constructor(private physics: Physics, private sea: Sea, spawn: Vector3) {
+    this.body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+    this.collider = physics.world.createCollider(
+      RAPIER.ColliderDesc.capsule(HALF, RADIUS).setCollisionGroups(groups('player')).setFriction(0.2), this.body);
+    this.control = physics.world.createCharacterController(0.02);
+    this.control.enableAutostep(0.45, 0.2, false);
+    this.control.enableSnapToGround(0.4);
+    this.control.setMaxSlopeClimbAngle((52 * Math.PI) / 180);
+    this.control.setMinSlopeSlideAngle((58 * Math.PI) / 180);
+    this.control.setApplyImpulsesToDynamicBodies(true);
+    this.control.setCharacterMass(2.5);
+    this.place(spawn);
+    physics.onStep.push((dt) => this.step(dt));
+  }
+
+  place(p: Vector3) {
+    this.cur.copy(p); this.prev.copy(p); this.position.copy(p);
+    this.velocity.set(0, 0, 0); this.impulse.set(0, 0, 0);
+    this.body.setTranslation(p, true);
+  }
+
+  /** Per-frame intent, in world space. */
+  setIntent(x: number, z: number, jump: boolean, held: boolean) {
+    this.wish.x = x; this.wish.z = z; this.wish.m = Math.hypot(x, z);
+    if (jump) this.buffer = 0.14;
+    this.jumpHeld = held;
+  }
+
+  /** Centre of the body in simulation space. */
+  get center() { return this.cur; }
+  get speed() { return Math.hypot(this.velocity.x, this.velocity.z); }
+  get onWater() { return this.motion === 'skim' || this.motion === 'swim'; }
+
+  launch(up: number) { this.velocity.y = Math.max(this.velocity.y, up); this.motion = 'air'; this.coyote = 0; this.jumps = 1; }
+
+  private step(dt: number) {
+    const v = this.velocity, p = this.cur;
+    this.prev.copy(p);
+    const s = this.sea.sample(p.x, p.z);
+    const seaRise = clamp((s.y - this.lastSea) / dt, -14, 14);
+    this.lastSea = s.y;
+    const pushX = s.pushX, pushZ = s.pushZ, seaY = s.y;
+    const foot = p.y - FOOT;
+    const overWater = seaY > terrainHeight(p.x, p.z) + 0.25;
+    const wasAir = this.motion === 'air' || this.motion === 'glide';
+    const grounded = this.motion === 'ground';
+    const touching = overWater && foot < seaY + (this.motion === 'skim' ? 0.35 : 0.05) && !(wasAir && v.y > seaRise + 1) && !grounded;
+    const water = touching || (grounded && overWater && foot < seaY - 0.75);
+
+    // Horizontal control
+    const speed = this.speed;
+    const wading = grounded && foot < seaY - 0.3;
+    let max = RUN * this.speedScale, accel = 62;
+    if (water) {
+      const quick = speed > SKIM_MIN || (wasAir && speed > 4);
+      max = quick ? SKIM * this.speedScale : SWIM + 3.5 * this.wish.m; accel = quick ? 30 : 16;
+    } else if (!grounded) accel = 26;
+    else if (wading) max *= 0.75;
+    // Squared response gives fine control near the centre of the stick.
+    const m = this.wish.m, k = m > 0 ? (max * (0.35 * m + 0.65 * m * m)) / m : 0;
+    const tx = this.wish.x * k, tz = this.wish.z * k;
+    const dx = tx - v.x, dz = tz - v.z, d = Math.hypot(dx, dz);
+    const a = (m > 0.05 ? accel : grounded ? 48 : water ? 10 : 8) * dt;
+    if (d > 0) { const f = Math.min(1, a / d); v.x += dx * f; v.z += dz * f; }
+
+    // Vertical motion
+    this.buffer -= dt; this.coyote -= dt;
+    if (grounded || water) { this.coyote = 0.12; this.jumps = 0; }
+    if (this.buffer > 0 && (this.coyote > 0 || this.jumps < 2)) {
+      this.jumps = this.coyote > 0 ? 1 : 2;
+      v.y = JUMP * (this.jumps === 2 ? 0.92 : 1) + (water ? Math.max(0, seaRise * 0.5) : 0);
+      this.buffer = 0; this.coyote = 0;
+      this.motion = 'air'; this.events.jumped = true;
+    } else if (water) {
+      const skim = speed > SKIM_MIN;
+      if (wasAir) this.events.splashed = Math.max(this.events.splashed, Math.abs(v.y));
+      if (skim) {
+        v.y = seaRise + clamp((seaY - foot) * 11, -12, 16);
+        this.motion = 'skim';
+      } else {
+        // Neutral depth leaves the shoulders above the surface.
+        const depth = seaY - (p.y + 0.35);
+        v.y += ((depth * 26 + (seaRise - v.y) * 7) + 0) * dt;
+        this.motion = 'swim';
+      }
+    } else {
+      const glide = this.jumpHeld && v.y < -1 && !grounded;
+      v.y -= GRAVITY * dt;
+      if (glide) v.y += (Math.max(v.y, -3.2) - v.y) * damp(14, dt);
+      v.y = Math.max(v.y, -34);
+      if (!grounded) this.motion = glide ? 'glide' : 'air';
+    }
+
+    // Waves carry whatever is on them; the world edge leans back.
+    const drift = water ? (this.motion === 'swim' ? 1 : 0.45) : 0;
+    const over = keepInWorld(p.x, p.z), len = Math.hypot(p.x, p.z) || 1;
+    const move = scratch.set(
+      (v.x + this.impulse.x + pushX * drift - (p.x / len) * over * 1.2) * dt,
+      (v.y + this.impulse.y) * dt,
+      (v.z + this.impulse.z + pushZ * drift - (p.z / len) * over * 1.2) * dt);
+    this.impulse.multiplyScalar(Math.exp(-3.2 * dt));
+
+    if (v.y > 0.5 || water) this.control.disableSnapToGround(); else this.control.enableSnapToGround(0.4);
+    this.control.computeColliderMovement(this.collider, move, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, rayGroups('terrain', 'solid', 'prop'));
+    const c = this.control.computedMovement();
+    p.x += c.x; p.y += c.y; p.z += c.z;
+    if (this.control.computedGrounded() && v.y <= 0.5 && !(water && foot < seaY - 0.75)) {
+      if (wasAir) this.events.landed = Math.max(this.events.landed, -v.y);
+      this.motion = 'ground'; v.y = -1.5;
+    } else if (this.motion === 'ground') {
+      this.motion = 'air';
+      if (v.y < 0) v.y = 0;
+    }
+    if (v.y > 0 && c.y < move.y * 0.3) v.y = Math.min(v.y, 1);
+    // Running into a wall sheds speed rather than storing it.
+    if (Math.abs(c.x) < Math.abs(move.x) * 0.3) v.x *= 0.8;
+    if (Math.abs(c.z) < Math.abs(move.z) * 0.3) v.z *= 0.8;
+
+    const ground = terrainHeight(p.x, p.z);
+    if (p.y < ground - 2 || !Number.isFinite(p.y)) { p.y = ground + 3; v.set(0, 0, 0); }
+    this.body.setNextKinematicTranslation(p);
+    if (m > 0.1) this.facing += angleDelta(this.facing, Math.atan2(this.wish.x, this.wish.z)) * damp(14, dt);
+  }
+
+  /** Call after physics.update. */
+  interpolate() { this.position.lerpVectors(this.prev, this.cur, this.physics.alpha); }
+}
+const scratch = new Vector3();
