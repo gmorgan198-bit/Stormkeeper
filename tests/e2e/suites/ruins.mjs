@@ -8,7 +8,7 @@ export default async function ruins({ g, check }) {
   await g.step(0.5); await g.shot('ruins-before');
   const total = await g.page.evaluate(() => window.game.ruins.standing);
   await g.page.locator('.power.bolt').dispatchEvent('pointerdown');
-  await g.step(0.35); await g.shot('ruins-breaking');
+  await g.step(1.9); await g.shot('ruins-breaking');
   const s = await g.page.evaluate(() => ({ standing: window.game.ruins.standing, debris: window.game.ruins.debrisCount }));
   check('bolt shatters ruins into physics debris', s.standing < total && s.debris > 4, JSON.stringify({ total, ...s }));
   await g.step(1.5); await g.shot('ruins-after');

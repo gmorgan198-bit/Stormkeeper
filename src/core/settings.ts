@@ -10,8 +10,8 @@ export interface QualityProfile {
 }
 
 export const PROFILES: Record<Quality, QualityProfile> = {
-  high: { maxPixelRatio: 1.5, shadows: true, waterSegments: 190, debris: 70, particles: 900, grass: 2600 },
-  low: { maxPixelRatio: 1, shadows: false, waterSegments: 110, debris: 28, particles: 350, grass: 700 },
+  high: { maxPixelRatio: 1.5, shadows: true, waterSegments: 190, debris: 70, particles: 1600, grass: 2600 },
+  low: { maxPixelRatio: 1, shadows: false, waterSegments: 110, debris: 28, particles: 700, grass: 700 },
 };
 
 export function loadSettings(): Settings {

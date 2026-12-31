@@ -11,7 +11,7 @@ const freshPose = () => Object.fromEntries(BONES.map((b) => [b, [0, 0, 0]])) as 
 const ARMS: [BoneName, BoneName, number][] = [['armL', 'foreL', 1], ['armR', 'foreR', -1]];
 const LEGS: [BoneName, BoneName, BoneName, number][] = [['legL', 'shinL', 'footL', 0], ['legR', 'shinR', 'footR', Math.PI]];
 const TAILS = BONES.filter((b) => b.startsWith('tail'));
-const CAST_TIME: Record<PowerId, number> = { surge: 0.75, gale: 0.6, frost: 0.7, bolt: 0.65 };
+const CAST_TIME: Record<PowerId, number> = { surge: 1.9, gale: 1.4, frost: 1.9, bolt: 2.3 };
 
 export interface CreatureInput {
   position: Vector3; facing: number; velocity: Vector3; motion: Motion; ground: number;
@@ -58,6 +58,9 @@ export class Creature {
   hurt() { this.hurtTime = 0.4; }
   /** World position of the core, for effects. */
   get chest() { return this.byName.get('chest')!.getWorldPosition(v); }
+
+  /** World position of the raised hand. */
+  get hand() { return this.byName.get('foreR')!.localToWorld(palm.set(0, -0.36, 0)); }
 
   update(dt: number, o: CreatureInput) {
     this.time += dt;
@@ -207,23 +210,34 @@ export class Creature {
     if (!this.cast) return;
     this.castAge += dt / CAST_TIME[this.cast];
     if (this.castAge >= 1) { this.cast = null; return; }
-    const a = this.castAge, w = smoothstep(0, 0.12, a) * (1 - smoothstep(0.65, 1, a)), hit = smoothstep(0.08, 0.35, a);
+    // a runs 0..1 over the pose; t is in seconds, to meet the effect's own timing.
+    const a = this.castAge, t = a * CAST_TIME[this.cast], w = smoothstep(0, 0.12, a) * (1 - smoothstep(0.74, 1, a));
     const set = (b: BoneName, x: number, y: number, z: number) => { const q = this.pose[b]; q[0] = lerp(q[0], x, w); q[1] = lerp(q[1], y, w); q[2] = lerp(q[2], z, w); };
     switch (this.cast) {
-      case 'surge': // Scoop low, then drive both palms up and out.
-        for (const [arm, fore, s] of ARMS) { set(arm, lerp(0.7, -1.9, hit), 0, s * 0.2); set(fore, lerp(-0.9, -0.1, hit), 0, 0); }
-        set('chest', lerp(0.4, -0.18, hit), 0, 0); break;
-      case 'gale': // A full spin with arms wide.
-        for (const [arm, fore, s] of ARMS) { set(arm, 0, 0, s * 1.45); set(fore, -0.1, 0, 0); }
-        this.pose.hips[1] += smoothstep(0, 0.75, a) * Math.PI * 2; break;
-      case 'frost': // One hand slams down.
-        set('spine', 0.55 * hit, 0, 0); set('chest', 0.35 * hit, 0.3, 0); set('armR', lerp(-2.8, -0.9, hit), 0, -0.15); set('foreR', -0.15, 0, 0);
-        set('armL', 0.9, 0, 0.6); break;
-      case 'bolt': // Point to the sky, then at the target.
-        set('armR', lerp(-3.0, -1.62, smoothstep(0.2, 0.4, a)), 0, -0.05); set('foreR', -0.05, 0, 0); set('armL', 0.6, 0, 0.5); set('foreL', -1.2, 0, 0);
-        set('chest', -0.05, -0.35, 0); break;
+      case 'surge': { // Draw the water up in a slow scoop, then drive it out with both palms.
+        const draw = smoothstep(0.05, 0.95, t), go = smoothstep(0.98, 1.2, t), sway = Math.sin(t * 6) * 0.12 * (1 - go);
+        for (const [arm, fore, s] of ARMS) { set(arm, lerp(lerp(0.5, -2.5, draw), -1.55, go) + sway * s, 0, s * lerp(lerp(0.9, 0.5, draw), 0.14, go)); set(fore, lerp(-0.7, -0.06, go), 0, 0); }
+        set('chest', lerp(lerp(0.4, -0.3, draw), 0.3, go), 0, 0); set('spine', lerp(lerp(0.2, -0.1, draw), 0.24, go), 0, 0); break;
+      }
+      case 'gale': { // Turns, slowly then fast, arms opening as the wind takes hold.
+        const open = smoothstep(0.1, 0.7, t);
+        for (const [arm, fore, s] of ARMS) { set(arm, -0.3 * open, 0, s * lerp(0.5, 1.6, open)); set(fore, lerp(-1.3, -0.1, open), 0, 0); }
+        this.pose.hips[1] += smoothstep(0, 1, a) ** 1.3 * Math.PI * 6; break;
+      }
+      case 'frost': { // A palm planted on the ground, and held there while the frost runs.
+        const slam = smoothstep(0.24, 0.4, t);
+        set('spine', 0.6 * slam, 0, 0); set('chest', lerp(-0.25, 0.45, slam), 0.3, 0); set('armR', lerp(-2.8, -0.85, slam), 0, -0.15); set('foreR', -0.12, 0, 0);
+        set('armL', lerp(0.2, 1, slam), 0, 0.6); set('head', -0.5 * slam, 0, 0);
+        for (const [leg, shin, foot] of LEGS) { set(leg, -1.15 * slam, 0, 0); set(shin, 1.7 * slam, 0, 0); set(foot, -0.5 * slam, 0, 0); }
+        break;
+      }
+      case 'bolt': { // Reach for the cloud, shaking with the charge, then bring the arm down with the stroke.
+        const down = smoothstep(1.3, 1.42, t), shake = Math.sin(t * 70) * 0.04 * smoothstep(0.2, 1.2, t) * (1 - down);
+        set('armR', lerp(-2.95, -1.5, down) + shake, 0, -0.08 + shake); set('foreR', -0.06, 0, 0); set('armL', 0.5, 0, 0.55); set('foreL', -1.2, 0, 0);
+        set('chest', lerp(-0.22, 0.25, down), lerp(-0.35, 0.15, down), 0); set('head', lerp(-0.45, -0.1, down), 0, 0); break;
+      }
     }
   }
 }
 const UP = new Vector3(0, 1, 0);
-const v = new Vector3(), n = new Vector3(), back = new Vector3(), anchor = new Vector3(), core = new Vector3(), q1 = new Quaternion(), eu = new Euler(0, 0, 0, 'YXZ');
+const palm = new Vector3(), v = new Vector3(), n = new Vector3(), back = new Vector3(), anchor = new Vector3(), core = new Vector3(), q1 = new Quaternion(), eu = new Euler(0, 0, 0, 'YXZ');

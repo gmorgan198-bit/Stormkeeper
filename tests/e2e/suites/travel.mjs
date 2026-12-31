@@ -19,7 +19,7 @@ export default async function travel({ g, check }) {
     check(`reaches the ${name} on foot`, r.left <= near && r.t < 20, JSON.stringify(r));
   }
 
-  const before = await g.page.evaluate(() => { const G = window.game; const n = [G.renderer.info.memory.geometries, G.physics.world.bodies.len(), G.physics.world.colliders.len()]; for (let i = 0; i < 5; i++) { G.powers.cast('bolt', { x: 0, z: -1 }); for (let k = 0; k < 20; k++) G.update(1 / 60); G.restart(); } return n; });
+  const before = await g.page.evaluate(() => { const G = window.game; const n = [G.renderer.info.memory.geometries, G.physics.world.bodies.len(), G.physics.world.colliders.len()]; for (let i = 0; i < 5; i++) { for (const p of ['bolt', 'frost', 'gale', 'surge']) G.powers.cast(p, { x: 0, z: -1 }); for (let k = 0; k < 100; k++) G.update(1 / 60); G.restart(); } return n; });
   const after = await g.page.evaluate(() => { const G = window.game; return [G.renderer.info.memory.geometries, G.physics.world.bodies.len(), G.physics.world.colliders.len()]; });
   check('restarting does not leak bodies or meshes', JSON.stringify(before) === JSON.stringify(after), `${before} -> ${after}`);
 

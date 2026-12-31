@@ -13,7 +13,6 @@ import { Director } from './game/director';
 import { Creature } from './creature/creature';
 import { Physics } from './physics';
 import { Player } from './player';
-import { Floes } from './powers/floes';
 import { Fx } from './powers/fx';
 import { Powers } from './powers/powers';
 import { SPAWN, terrainHeight } from './world/layout';
@@ -23,7 +22,7 @@ import { Rain } from './world/rain';
 import { Ruins } from './world/ruins';
 import { Sky } from './world/sky';
 import { Terrain } from './world/terrain';
-import { groundGrain, waterDetail } from './world/textures';
+import { frostFerns, groundGrain, waterDetail } from './world/textures';
 import { Water } from './world/water';
 import { WaveField } from './world/waves';
 
@@ -44,7 +43,6 @@ export class Game {
   particles!: Particles;
   floaters!: Floaters;
   fx!: Fx;
-  floes!: Floes;
   powers!: Powers;
   ruins!: Ruins;
   director!: Director;
@@ -83,32 +81,36 @@ export class Game {
 
   async load() {
     this.physics = await Physics.create();
-    const detail = waterDetail();
+    const detail = waterDetail(), ferns = frostFerns();
     this.sky = new Sky(this.scene, detail, this.profile.shadows);
     const grain = groundGrain();
     this.terrain = new Terrain(this.scene, this.physics, grain);
     this.waves = new WaveField();
     this.physics.onStep.push((dt) => this.waves.advance(dt, this.physics.time));
     this.waterSegments = this.profile.waterSegments;
-    this.water = new Water(this.scene, this.waves, detail, this.profile.waterSegments);
-    this.particles = new Particles(this.scene);
+    this.water = new Water(this.scene, this.waves, detail, ferns, this.profile.waterSegments);
+    this.particles = new Particles(this.scene, detail);
     this.floaters = new Floaters(this.scene, this.physics, this.waves, grain);
     this.player = new Player(this.physics, this.waves, this.spawnPoint());
     this.camera = new FollowCamera(this.physics, this.waves);
     this.fx = new Fx(this.scene);
-    this.floes = new Floes(this.scene, this.physics, this.waves, this.particles);
-    this.powers = new Powers(this);
+    this.creature = new Creature(this.scene);
+    this.powers = new Powers(this, { ferns, detail });
     this.ruins = new Ruins(this.scene, this.physics, this.particles, grain);
     this.powers.onHit.push((h) => this.ruins.hit(h));
     this.powers.aimables.push(() => this.looseBodies(), () => this.ruins.aimables());
-    this.creature = new Creature(this.scene);
     this.powers.onCast.push((id) => this.creature.play(id));
     this.rain = new Rain(this.scene);
     this.director = new Director(this, grain);
     this.hud.camera = this.camera.camera;
     this.audio = new Audio();
     this.powers.onCast.push((id) => this.audio?.play(id));
+    this.powers.lightning.onStroke.push((at, first) => this.audio?.play(first ? 'strike' : 'restrike', at));
+    this.powers.ice.onCreak.push((at, force) => this.audio?.play(force > 0.9 ? 'icebreak' : 'creak', at));
+    this.powers.whirlwinds.onTear.push((t) => this.ruins.tear(t.at, 4.5));
     this.ruins.onBreak.push((at) => this.audio?.play('stone', at));
+    this.ruins.rehearse();
+    this.player.place(this.spawnPoint());
     this.applySettings();
     this.camera.snap(this.player.position, 0.5);
     this.warmUp();
@@ -137,7 +139,7 @@ export class Game {
   private spawnPoint() { return new Vector3(SPAWN.x, terrainHeight(SPAWN.x, SPAWN.z) + 1.2, SPAWN.z); }
 
   start() { this.audio?.unlock(); this.director.start(); this.camera.snap(this.player.position, 0.35); this.playing = true; this.input.enabled = true; this.hud.hideTitle(); }
-  restart() { this.player.place(this.spawnPoint()); this.powers.reset(); this.ruins.reset(); this.waves.surges.length = 0; this.waves.ices.length = 0; this.director.start(); }
+  restart() { this.player.place(this.spawnPoint()); this.waves.surges.length = 0; this.waves.ices.length = 0; this.powers.reset(); this.ruins.reset(); this.director.start(); }
 
   private applySettings() {
     saveSettings(this.settings);
@@ -200,7 +202,8 @@ export class Game {
     this.rogueWaves(dt);
     this.director.update(dt);
     this.audio?.update(dt, this);
-    this.fx.update(dt, this.camera.camera.position);
+    this.powers.draw(dt);
+    this.fx.update(dt);
     this.particles.setViewport(this.renderer.domElement.height, this.camera.camera.fov);
     this.particles.update(dt);
     this.water.update(dt, this.physics.displayTime, this.camera.camera.position);

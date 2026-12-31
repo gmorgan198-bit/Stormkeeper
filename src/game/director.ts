@@ -13,7 +13,7 @@ const NAMES: Record<BeaconId, string> = { storm: 'Storm beacon', tide: 'Tide bea
 const NEEDS: Record<BeaconId, PowerId> = { storm: 'bolt', tide: 'frost', wind: 'gale' };
 /** Wall blocks that may stand before lightning can get through. */
 const SEAL = 38;
-const START_Z = 190, SHORE_Z = 45, GIANT_AMP = 10, GIANT_SPEED = 9.5;
+const START_Z = 190, SHORE_Z = 45, GIANT_AMP = 10, GIANT_SPEED = 8.5;
 const BEST = 'stormkeeper.best';
 
 /** Connects the challenge rules to the world: enemies, beacons, the giant wave, weather and messages. */
@@ -28,6 +28,7 @@ export class Director {
   private endIn = 0;
   private sealedNote = 0;
   private flicker = 6;
+  private lastGale = 0;
 
   constructor(private g: Game, grain: Texture) {
     this.beacons = new Beacons(g.scene, g.physics, grain);
@@ -36,6 +37,9 @@ export class Director {
     this.gloom.onDeath.push((at) => g.audio?.play('pop', at));
     g.powers.onHit.push((h) => this.hit(h));
     g.powers.aimables.unshift(() => this.gloom.aimables(), () => this.openTargets());
+    const { whirlwinds } = g.powers, self = this;
+    this.gloom.wind = (p, out) => { let best = 0; for (const t of whirlwinds.live()) { const k = whirlwinds.flow(t, p, flow); if (k > best) { best = k; out.copy(flow); } } return best; };
+    whirlwinds.lures = function* () { if (!self.challenge.lit.has('wind')) yield self.beacons.at.wind; for (const a of self.gloom.aimables()) yield a.position; };
     try { this.bestTime = Number(localStorage.getItem(BEST)) || 0; } catch { /* storage blocked */ }
   }
 
@@ -57,12 +61,14 @@ export class Director {
   private hit(h: Hit) {
     const c = this.challenge;
     this.gloom.hit(h);
-    if (h.kind === 'gale' && reaches(h, this.beacons.at.wind, 4)) { this.beacons.gust(); c.gale(); }
+    if (h.kind === 'gale' && h.id !== this.lastGale && reaches(h, this.beacons.at.wind, 4)) {
+      this.lastGale = h.id;
+      this.beacons.gust(); c.gale(); }
     if (h.kind === 'bolt' && !h.conducted && Math.hypot(h.at.x - STORM_BEACON.x, h.at.z - STORM_BEACON.z) < 5.5) c.bolt(this.sealed);
   }
 
   /** The tide beacon counts as steady once ice holds the water around it. */
-  private get tideFrozen() { const p = this.beacons.buoy.position; return this.g.floes.covers(p.x, p.z, 1); }
+  private get tideFrozen() { const p = this.beacons.buoy.position; return this.g.powers.ice.covers(p.x, p.z, 1); }
 
   private handle(e: GameEvent) {
     const { hud, sky, camera, audio, fx, particles } = this.g;
@@ -181,5 +187,5 @@ export class Director {
     if (this.giant && z <= SHORE_Z) this.challenge.impact();
   }
 }
-const v = new Vector3(), v2 = new Vector3(), up = new Vector3(0, 4, 0);
+const flow = new Vector3(), v = new Vector3(), v2 = new Vector3(), up = new Vector3(0, 4, 0);
 const buzz = (ms: number) => { try { navigator.vibrate?.(ms); } catch { /* not allowed */ } };

@@ -35,7 +35,7 @@ describe('ruins in physics', () => {
   beforeAll(async () => {
     physics = await Physics.create();
     const scene = new Scene();
-    ruins = new Ruins(scene, physics, new Particles(scene), new DataTexture());
+    ruins = new Ruins(scene, physics, new Particles(scene, new DataTexture()), new DataTexture());
   });
   const strike = () => {
     const b = ruins.blocks.find((x) => x.state === 'standing')!;

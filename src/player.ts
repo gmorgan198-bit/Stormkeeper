@@ -25,6 +25,8 @@ export class Player {
   /** Pushes from powers and waves; fades by itself. */
   impulse = new Vector3();
   speedScale = 1;
+  /** Standing on ice: slow to start, slow to stop. */
+  slip = false;
   private control: RAPIER.KinematicCharacterController;
   private prev = new Vector3();
   private cur = new Vector3();
@@ -93,11 +95,12 @@ export class Player {
       max = quick ? SKIM * this.speedScale : SWIM + 3.5 * this.wish.m; accel = quick ? 30 : 16;
     } else if (!grounded) accel = 26;
     else if (wading) max *= 0.75;
+    if (this.slip) { accel = 17; max *= 1.15; }
     // Squared response gives fine control near the centre of the stick.
     const m = this.wish.m, k = m > 0 ? (max * (0.35 * m + 0.65 * m * m)) / m : 0;
     const tx = this.wish.x * k, tz = this.wish.z * k;
     const dx = tx - v.x, dz = tz - v.z, d = Math.hypot(dx, dz);
-    const a = (m > 0.05 ? accel : grounded ? 48 : water ? 10 : 8) * dt;
+    const a = (m > 0.05 ? accel : this.slip ? 3.5 : grounded ? 48 : water ? 10 : 8) * dt;
     if (d > 0) { const f = Math.min(1, a / d); v.x += dx * f; v.z += dz * f; }
 
     // Vertical motion

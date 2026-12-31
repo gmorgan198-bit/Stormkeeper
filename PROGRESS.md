@@ -24,6 +24,22 @@
   flight, installable full-screen app, shaders compiled before play starts. Resolution lowers itself when frame
   rate drops and recovers later. GitHub Pages workflow.
 
+## Powers, second version
+
+The first powers fired in one frame and were over in half a second. Each one now builds, releases, changes and leaves something behind.
+
+- **Frost.** A front feathers across the water in 2.3 s with 30 interlocking plates hardening behind it. The sheet is
+  slippery, cracks after 12 s, breaks into floating plates that tip underfoot, and melts by 24 s. On land it whitens grass
+  and trees and pushes up crystals.
+- **Surge.** Streams spiral up for a second, then a wall rises, throws its lip and collapses. At sea it rides on the shared
+  wave function, so physics and drawing still agree. The crest shape of all travelling waves is rounder now.
+- **Gale.** A whirlwind lives for 7.5 s, leans towards the turbine and gloomlings, combs the plants, takes loose bodies up,
+  pulls stones off ruins, and becomes a waterspout over the sea.
+- **Bolt.** Cloud and hand charge for 0.95 s, a dim leader steps down for 0.4 s, then four strokes share one channel.
+  Current crawls over ground and nearby bodies, branches over water, and leaves a cooling scorch.
+- The giant wave approaches a little slower, to allow for the longer casts.
+- Fixed: the sky used to show through shallow water as a hard line off the beach.
+
 ## Problems met and what was done
 
 - three-pinata leaves small holes in the caps of cylinders. Each piece is convex, so its surface is rebuilt from the
@@ -40,13 +56,18 @@
 
 From `npm run bench`, desktop Chromium with the CPU slowed 4x, game logic and physics only:
 
-| Scene | Median | 95th percentile |
-|---|---|---|
-| On the island | 1.8 ms | 2.6 ms |
-| Storm with a giant wave and enemies | 1.7 ms | 2.6 ms |
-| Ruins collapsing | 5.7 ms | 8.9 ms |
+| Scene | Median | 95th percentile | Worst |
+|---|---|---|---|
+| On the island | 6.4 ms | 8.1 ms | 11.3 ms |
+| Storm with a giant wave and enemies | 6.5 ms | 8.5 ms | 12.6 ms |
+| Ruins collapsing after one Bolt | 16.9 ms | 27.9 ms | 42.9 ms |
+| All four powers at once | 13.7 ms | 17.4 ms | 20.4 ms |
 
-Drawing: about 40 draw calls and 200k triangles on high, 25 and 100k on low. Download: about 1.9 MB compressed, most
+The test machine was about three times slower that day than when milestone 6 was measured (1.8, 1.7 and 5.7 ms). The
+earlier version, run again alongside, gave 4.4 to 5.9 ms idle, so idle cost is about unchanged. The first collision
+between stones used to stall for about 140 ms while the browser compiled that physics; it now happens behind the title.
+
+Drawing (measured before the new powers): about 40 draw calls and 200k triangles on high, 25 and 100k on low. Download: about 1.9 MB compressed, most
 of it the physics engine.
 
 ## Publishing: steps for the repository owner
@@ -68,6 +89,8 @@ of it the physics engine.
   pressure and the finale need a human opinion.
 - **Automatic resolution scaling** is unit tested, but not seen reacting to a real slow GPU.
 - **The live GitHub Pages site**, until Pages is switched on.
+
+- **The new powers on a real phone.** Their transparent layers fill much of the screen, which only a phone's GPU can judge.
 
 ## Ideas for later
 

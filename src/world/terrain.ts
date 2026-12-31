@@ -101,14 +101,32 @@ function sway(m: MeshLambertMaterial, amount: number, power: number) {
   m.onBeforeCompile = (s) => {
     // Both sides of a leaf take the same light; flipped normals would turn half of them black.
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
-    s.uniforms.uTime = env.uTime; s.uniforms.uStorm = env.uStorm;
+    s.uniforms.uTime = env.uTime; s.uniforms.uStorm = env.uStorm; s.uniforms.uWhirl = env.uWhirl; s.uniforms.uFrost = env.uFrost; s.uniforms.uFrostFrom = env.uFrostFrom;
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uStorm;')
+      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uStorm; uniform vec4 uWhirl[2]; uniform vec4 uFrost[2]; uniform vec4 uFrostFrom[2];')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
         vec3 base = instanceMatrix[3].xyz;
         float gust = sin(uTime * 1.7 + base.x * 0.13 + base.z * 0.19) * 0.6 + sin(uTime * 4.1 + base.x * 0.7 + base.z) * 0.25 + uStorm * 1.4;
         transformed.x += gust * ${amount.toFixed(3)} * pow(max(position.y, 0.0), ${power.toFixed(1)});
+        #ifdef USE_COLOR
+        for (int i = 0; i < 2; i++) {
+          // Frost climbs each plant as the front passes it, and stiffens it.
+          float late = fract(base.x * 3.1 + base.z * 1.7) * 2.5, run = uFrost[i].z - distance(base.xz, uFrostFrom[i].xy) - late;
+          float rime = uFrost[i].w * smoothstep(9.5, 6.5, distance(base.xz, uFrost[i].xy) + late * 0.6) * clamp(run * 0.6 - position.y * 0.5, 0.0, 1.0);
+          vColor.rgb = mix(vColor.rgb, vec3(0.62, 0.86, 0.95) + 0.25 * min(position.y, 1.0), rime * 0.88);
+        }
+        #endif
+        // Whirlwinds comb plants around themselves. Instances are turned, so undo that first.
+        for (int i = 0; i < 2; i++) {
+          vec2 to = base.xz - uWhirl[i].xy; float d = length(to) + 0.01;
+          float pull = uWhirl[i].w * smoothstep(uWhirl[i].z, 0.0, d);
+          if (pull > 0.0) {
+            vec2 spin = (vec2(-to.y, to.x) * 1.2 - to * 0.5) / d * pull * (0.8 + 0.35 * sin(uTime * 17.0 + base.x * 3.0));
+            vec3 turned = transpose(mat3(instanceMatrix)) * vec3(spin.x, -0.35 * pull, spin.y);
+            transformed += turned * ${(amount * 6).toFixed(3)} * pow(max(position.y, 0.0), ${power.toFixed(1)});
+          }
+        }
         #endif`);
   };
   return m;

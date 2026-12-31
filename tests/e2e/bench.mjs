@@ -20,5 +20,6 @@ const measure = (label, setup) => g.page.evaluate(([label, setup]) => {
 console.log(`CPU slowed ${slowdown}x`);
 await measure('idle on the island', '');
 await measure('storm, giant wave', 'G.director.challenge.lit.add("tide").add("wind"); G.director.challenge.gale(); G.giantWave(0, 10); for (let i = 0; i < 6; i++) G.director.gloom.spawn(i);');
-await measure('ruins collapsing', 'G.player.place(new V(-84, 5, 60)); G.camera.snap(G.player.position, 0); for (let i = 0; i < 4; i++) { G.powers.ready.bolt = 1; G.powers.cast("bolt", { x: 0, z: -1 }); }');
+await measure('ruins collapsing', 'G.player.place(new V(-84, 5, 60)); G.camera.snap(G.player.position, 0); G.powers.cast("bolt", { x: 0, z: -1 });');
+await measure('all four powers', 'G.player.place(new V(0, 3, 46)); G.camera.snap(G.player.position, Math.PI); for (const p of ["frost", "surge", "gale", "bolt"]) { G.powers.ready[p] = 1; G.powers.cast(p, { x: 0, z: 1 }); }');
 await g.close();

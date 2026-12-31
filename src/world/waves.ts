@@ -43,7 +43,7 @@ const WAVE_BODY = `
       float along = ax * dirx + az * dirz; float across = az * dirx - ax * dirz;
       float u = (along + across * across * 0.12 / uSurgeB[i].w - uSurgeB[i].x) / uSurgeB[i].z;
       if (u > -4.0 && u < 5.0) {
-        float lat = 1.0 - smoothstep(uSurgeB[i].w * 0.5, uSurgeB[i].w, abs(across));
+        float lat = 1.0 - smoothstep(uSurgeB[i].w * 0.2, uSurgeB[i].w, abs(across));
         float amp = uSurgeB[i].y * thaw * (0.3 + 0.7 * lee) * lat;
         float g = u > 0.0 ? 2.4 : 0.6;
         float e = exp(-g * u * u);
@@ -113,7 +113,7 @@ export interface Surge {
   speed: number; amp: number; width: number; half: number;
   born: number; life: number; rise: number;
 }
-export interface IcePatch { x: number; z: number; radius: number; born: number; life: number }
+export interface IcePatch { x: number; z: number; radius: number; born: number; life: number; dx: number; dz: number }
 
 const TAU = Math.PI * 2;
 const G = 9.81;
@@ -126,6 +126,8 @@ export class WaveField implements Sea {
   surges: Surge[] = [];
   ices: IcePatch[] = [];
   gpu = blank();
+  /** For drawing only: direction of growth and age of each frozen patch. */
+  iceGrowth = vec4s(ICES);
   private sim = blank();
   private now = 0;
   private level = 0.15;
@@ -152,7 +154,10 @@ export class WaveField implements Sea {
     this.fill(this.sim, now);
   }
   /** Writes the uniforms for the moment being drawn. */
-  present(time: number) { this.fill(this.gpu, time); }
+  present(time: number) {
+    this.fill(this.gpu, time);
+    this.iceGrowth.forEach((g, i) => { const s = this.ices[i]; if (s) g.set(s.dx, s.dz, time - s.born, 0); });
+  }
 
   addSurge(s: Omit<Surge, 'born'>) {
     if (this.surges.length >= SURGES) this.surges.splice(this.surges.findIndex((o) => o.amp < 5) >>> 0, 1);
@@ -160,9 +165,9 @@ export class WaveField implements Sea {
     this.surges.push(surge);
     return surge;
   }
-  addIce(x: number, z: number, radius: number, life: number) {
+  addIce(x: number, z: number, radius: number, life: number, dx = 0, dz = 1) {
     if (this.ices.length >= ICES) this.ices.shift();
-    const ice = { x, z, radius, life, born: this.now };
+    const ice = { x, z, radius, life, dx, dz, born: this.now };
     this.ices.push(ice);
     return ice;
   }
@@ -174,7 +179,7 @@ export class WaveField implements Sea {
   static surgeFront = (s: Surge, now: number) => (now - s.born) * s.speed;
   static iceStrength(i: IcePatch, now: number) {
     const age = now - i.born;
-    return 0.97 * smoothstep(0, 0.7, age) * (1 - smoothstep(i.life - 1.4, i.life, age));
+    return 0.97 * smoothstep(0, 2.2, age) * (1 - smoothstep(i.life - 2, i.life, age));
   }
 
   private fill(p: WaveParams, t: number) {

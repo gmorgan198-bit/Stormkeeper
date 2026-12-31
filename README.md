@@ -20,9 +20,9 @@ Hold jump to glide. Sprint through gloomlings to scatter them.
 
 | Power | Key | Does |
 |---|---|---|
-| Surge | 1 | Sends a wave across the sea, or drenches what is in front of you |
-| Gale | 2 | Shoves everything ahead and lifts you |
-| Frost | 3 | Freezes a floe to stand on, and makes stone brittle |
-| Bolt | 4 | Strikes a target, shatters stone, spreads through water |
+| Surge | 1 | Draws water up around you, then lets it go as a wall that curls and breaks, at sea or over land |
+| Gale | 2 | Lifts you and raises a whirlwind that wanders off, whirling up whatever is loose. Step into it to ride it |
+| Frost | 3 | Frost creeps over water or land. The ice is slippery, carries you, then cracks, floats apart and melts. Makes stone brittle |
+| Bolt | 4 | Charges for about a second, then strikes a target several times, shatters stone and spreads through water |
 
 On a computer: WASD, mouse drag, space, and 1 to 4.

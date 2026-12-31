@@ -1,6 +1,8 @@
-import { Vector3 } from 'three';
+import { PointLight, Scene, Vector3, type Texture } from 'three';
 import type { FollowCamera } from '../core/camera';
 import { POWER_IDS, type PowerId } from '../core/input';
+import { smoothstep } from '../core/math';
+import type { Creature } from '../creature/creature';
 import type { Physics } from '../physics';
 import type { Player } from '../player';
 import { terrainHeight } from '../world/layout';
@@ -8,10 +10,13 @@ import type { Particles } from '../world/particles';
 import type { Sky } from '../world/sky';
 import type { Water } from '../world/water';
 import { WaveField, type Surge } from '../world/waves';
-import { Floes } from './floes';
-import type { Fx } from './fx';
+import { Breakers, GATHER } from './breaker';
+import { CREEP, Ice, SHEET_AHEAD } from './ice';
+import { CHARGE, Lightning, STRIKE } from './lightning';
+import type { ElementWorld } from './shared';
+import { Whirlwinds, twisterPower } from './whirlwind';
 
-export const COOLDOWN: Record<PowerId, number> = { surge: 4.5, gale: 2.2, frost: 5, bolt: 2.6 };
+export const COOLDOWN: Record<PowerId, number> = { surge: 4.2, gale: 4.5, frost: 6, bolt: 3.2 };
 
 /** What a power did, for anything that wants to react. Cones have a direction and a cosine limit. */
 export interface Hit {
@@ -30,32 +35,59 @@ export function reaches(h: Hit, p: Vector3, radius = 0) {
 export interface Aimable { position: Vector3; priority: number }
 
 export interface PowerWorld {
-  physics: Physics; player: Player; camera: FollowCamera; waves: WaveField; water: Water; particles: Particles; sky: Sky; fx: Fx; floes: Floes;
+  scene: Scene; physics: Physics; player: Player; creature: Creature; camera: FollowCamera; waves: WaveField; water: Water; particles: Particles; sky: Sky;
 }
 
 interface Wave { surge: Surge; id: number; next: number }
+/** A power in progress. Each stage runs once, at its own time after the tap. */
+interface Cast { id: PowerId; age: number; dir: Vector3; stages: [number, () => void][]; each?: (age: number, dt: number) => void; until: number }
+
+/** Seconds from the tap until the hand meets the ground. */
+const SLAM = 0.4;
 
 export class Powers {
   ready: Record<PowerId, number> = { surge: 1, gale: 1, frost: 1, bolt: 1 };
-  /** Subscribers get every hit; ids repeat while one surge sweeps, so that targets can count it once. */
+  /** Subscribers get every hit; ids repeat while one effect sweeps, so that targets can count it once. */
   onHit: ((h: Hit) => void)[] = [];
   onCast: ((id: PowerId, dir: Vector3) => void)[] = [];
   /** Things lightning seeks. */
   aimables: (() => Iterable<Aimable>)[] = [];
+  ice: Ice; whirlwinds: Whirlwinds; lightning: Lightning; breakers: Breakers;
   private nextId = 1;
   private sweeps: Wave[] = [];
+  private casts: Cast[] = [];
+  private light = new PointLight(0x8fb8ff, 0, 45, 1.4);
+  private lightAt = new Vector3();
 
-  constructor(private w: PowerWorld) {}
+  constructor(private w: PowerWorld, looks: { ferns: Texture; detail: Texture }) {
+    const { scene, physics, player } = w, world: ElementWorld = { physics, waves: w.waves, water: w.water, particles: w.particles, ...looks };
+    this.ice = new Ice(scene, world);
+    this.whirlwinds = new Whirlwinds(scene, world, player);
+    this.lightning = new Lightning(scene, world, w.sky);
+    this.breakers = new Breakers(scene, world);
+    this.lightning.conductors = () => this.targets();
+    this.whirlwinds.onPulse.push((t) => {
+      // A fresh id every second and a half, so a whirlwind that lingers does more.
+      const beat = Math.floor(t.age / 1.5);
+      if (twisterPower(t) > 0.4) this.emit('gale', at0.copy(t.at).setY(t.at.y + 5).clone(), 7, t.dir, -1, false, t.id + beat / 16);
+    });
+    scene.add(this.light);
+    physics.onStep.push((dt) => this.step(dt));
+  }
+  private *targets() { for (const list of this.aimables) for (const a of list()) yield a.position; }
 
-  reset() { for (const id of POWER_IDS) this.ready[id] = 1; this.sweeps.length = 0; }
+  reset() {
+    for (const id of POWER_IDS) this.ready[id] = 1;
+    this.sweeps.length = this.casts.length = 0;
+    this.ice.reset(); this.whirlwinds.reset(); this.lightning.reset(); this.breakers.reset();
+  }
 
   cast(id: PowerId, stick: { x: number; z: number }) {
     if (this.ready[id] < 1) return false;
     const { player, camera } = this.w;
-    const dir = Math.hypot(stick.x, stick.z) > 0.25 ? new Vector3(stick.x, 0, stick.z).normalize() : camera.forward(new Vector3());
+    const dir = Math.hypot(stick.x, stick.z) > 0.25 ? new Vector3(stick.x, 0, stick.z).normalize() : camera.forward(new Vector3()).setY(0).normalize();
     this.ready[id] = 0;
-    const origin = player.position.clone();
-    this[id](origin, dir);
+    this.casts.push(this[id](dir));
     player.facing = Math.atan2(dir.x, dir.z);
     for (const f of this.onCast) f(id, dir);
     return true;
@@ -67,13 +99,13 @@ export class Powers {
     return hit;
   }
 
-  /** Pushes loose bodies. Strength is a velocity change in m/s. */
-  private push(at: Vector3, radius: number, cos: number, dir: Vector3, along: number, outward: number, upward: number) {
-    const probe: Hit = { id: 0, kind: 'gale', at, radius, dir, cos, conducted: false };
+  /** Throws loose bodies outward. Strengths are velocity changes in m/s. */
+  private push(at: Vector3, radius: number, outward: number, upward: number) {
     for (const a of this.w.physics.actors) {
-      if (!reaches(probe, a.curP, 0.5)) continue;
-      const d = a.curP.distanceTo(at), k = a.body.mass() * (1 - 0.7 * Math.min(1, d / radius));
-      v.subVectors(a.curP, at).setY(0).normalize().multiplyScalar(outward).addScaledVector(dir, along);
+      const d = a.curP.distanceTo(at);
+      if (!a.body.isDynamic() || d > radius + 0.5) continue;
+      const k = a.body.mass() * (1 - 0.7 * Math.min(1, d / radius));
+      v.subVectors(a.curP, at).setY(0).normalize().multiplyScalar(outward);
       a.body.applyImpulse({ x: v.x * k, y: upward * k, z: v.z * k }, true);
       a.body.applyTorqueImpulse({ x: v.z * k * 0.12, y: 0, z: -v.x * k * 0.12 }, true);
     }
@@ -81,55 +113,69 @@ export class Powers {
 
   private seaAt(x: number, z: number) { const y = this.w.waves.sample(x, z).y; return y > terrainHeight(x, z) + 0.6 ? y : null; }
 
-  /** Water: a travelling wave from the first open water ahead, and a drenching blast up close. */
-  private surge(o: Vector3, dir: Vector3) {
-    const { waves, particles, camera, fx } = this.w;
-    let start = -1;
-    for (let d = 0; d <= 44; d += 2) if (this.seaAt(o.x + dir.x * d, o.z + dir.z * d) !== null) { start = d; break; }
-    if (start >= 0) {
-      const surge = waves.addSurge({
-        x: o.x + dir.x * (start - 3), z: o.z + dir.z * (start - 3), dx: dir.x, dz: dir.z,
-        speed: 18, amp: 3.8, width: 4.6, half: 17, rise: 0.45, life: 5.5,
-      });
-      this.sweeps.push({ surge, id: this.nextId++, next: 0 });
-    }
-    const chest = o.clone().setY(o.y + 0.4);
-    for (let i = 1; i <= 5; i++) {
-      particles.emit({ at: v.copy(chest).addScaledVector(dir, i * 0.9), count: 13, spread: 0.3 + i * 0.35, velocity: v2.copy(dir).multiplyScalar(13 + i * 2).setY(4.5), scatter: 3, gravity: 13, life: 0.9, size: 0.42, grow: 1.2, color: [0.42, 0.82, 1], alpha: 0.75 });
-    }
-    fx.ring(v.copy(o).setY(o.y - 0.7), 5, 0x59c8ff);
-    this.push(o, 13, 0.55, dir, 11, 2, 3);
-    this.emit('surge', o, 13, dir, 0.55);
-    camera.shake = Math.max(camera.shake, 0.35);
+  /** Water: drawn up in spirals around the caster, then let go as a wall that curls and breaks. */
+  private surge(dir: Vector3): Cast {
+    const { player, camera } = this.w;
+    this.breakers.gather();
+    return {
+      id: 'surge', age: 0, dir, until: 3,
+      stages: [
+        [GATHER, () => {
+          this.sweeps.push({ surge: this.breakers.release(player.position, dir), id: this.nextId++, next: 0.35 });
+          player.impulse.addScaledVector(dir, -4);
+        }],
+        [GATHER + 2.7, () => { camera.shake = Math.max(camera.shake, 0.35); }],
+      ],
+    };
   }
 
-  /** Wind: a cone that shoves everything, and lifts the caster into a glide. */
-  private gale(o: Vector3, dir: Vector3) {
-    const { player, particles, fx } = this.w;
-    fx.gust(v.copy(o).setY(o.y - 0.3), dir);
-    particles.emit({ at: v.copy(o).addScaledVector(dir, 2), count: 26, spread: 1.4, velocity: v2.copy(dir).multiplyScalar(22).setY(2), scatter: 5, life: 0.7, size: 0.13, color: [0.75, 1, 0.9], alpha: 0.6, glow: 0.7 });
-    this.push(o, 21, 0.62, dir, 13, 1, 5);
-    const airborne = player.motion === 'air' || player.motion === 'glide';
-    player.launch(airborne ? 11.5 : 10);
-    player.impulse.addScaledVector(dir, 13);
-    this.emit('gale', o, 24, dir, 0.6);
+  /** Wind: air winds up around the caster, lifts them, and walks away as a whirlwind. */
+  private gale(dir: Vector3): Cast {
+    const { player, particles } = this.w;
+    let left = false;
+    return {
+      id: 'gale', age: 0, dir, until: 1.3,
+      stages: [[0.35, () => { this.whirlwinds.raise(player.position, dir, (this.nextId += 1)); }]],
+      each: (age, dt) => {
+        const lift = smoothstep(0.35, 0.7, age) * (1 - smoothstep(1, 1.3, age));
+        if (lift > 0.05) {
+          if (!left) { left = true; player.launch(3); }
+          player.velocity.y = Math.max(player.velocity.y, Math.min(9.5, player.velocity.y + (27 + 22) * lift * dt));
+        }
+        for (let i = 0; i < 2; i++) {
+          const a = age * 11 + i * Math.PI + Math.random() * 0.5, r = 1.6 - age * 0.5;
+          particles.emit({ at: v.set(player.position.x + Math.cos(a) * r, player.position.y - 0.9 + age * 1.2, player.position.z + Math.sin(a) * r), count: 1, velocity: v2.set(-Math.sin(a) * 6, 2.5, Math.cos(a) * 6), scatter: 0.4, life: 0.8, size: 0.65, grow: 1.3, look: 'mist', color: [0.9, 0.98, 0.93], alpha: 0.4 });
+        }
+      },
+    };
   }
 
-  /** Ice: freezes a walkable floe onto water, or bursts frost across land. */
-  private frost(o: Vector3, dir: Vector3) {
-    const { floes, particles, fx } = this.w;
-    const at = o.clone().addScaledVector(dir, 9.5);
-    const sea = this.seaAt(at.x, at.z);
-    if (sea !== null) { floes.freeze(at.x, at.z); at.y = sea; } else at.y = terrainHeight(at.x, at.z) + 0.3;
-    particles.emit({ at, count: 60, spread: 4.5, velocity: v2.set(0, 2.2, 0), scatter: 2.6, gravity: 3, life: 1.3, size: 0.24, color: [0.7, 0.95, 1], alpha: 0.9, glow: 0.4 });
-    particles.emit({ at, count: 14, spread: 3.5, velocity: v2.set(0, 0.6, 0), scatter: 1.4, life: 1.8, size: 1.5, grow: 1, color: [0.85, 0.96, 1], alpha: 0.22 });
-    fx.ring(v.copy(at).setY(at.y + 0.3), 7.5, 0xbff2ff, 0.7);
-    this.emit('frost', at, 8, dir);
+  /** Ice: a hand to the ground, and frost creeps out from it over water, land, or both. */
+  private frost(dir: Vector3): Cast {
+    const { player, particles } = this.w, o = new Vector3(), id = this.nextId++;
+    const front = (d: number) => () => {
+      const x = o.x + dir.x * d, z = o.z + dir.z * d;
+      this.emit('frost', new Vector3(x, Math.max(terrainHeight(x, z), this.w.waves.sample(x, z).y) + 0.3, z), 5.5, dir, -1, false, id);
+    };
+    return {
+      id: 'frost', age: 0, dir, until: SLAM + CREEP + 0.3,
+      stages: [
+        [SLAM, () => {
+          o.copy(player.position);
+          let wet = 0, dry = 0;
+          for (let d = 2; d < SHEET_AHEAD * 2; d += 2) if (this.seaAt(o.x + dir.x * d, o.z + dir.z * d) !== null) wet++; else dry++;
+          if (wet > 1) this.ice.freezeWater(o, dir);
+          if (dry > 1) this.ice.freezeGround(o, dir);
+          particles.emit({ at: v.copy(o).setY(o.y - 0.7), count: 14, spread: 0.6, velocity: v2.copy(dir).multiplyScalar(3).setY(0.5), scatter: 1.2, life: 2, size: 0.9, grow: 1.8, look: 'mist', color: [0.88, 0.97, 1], alpha: 0.35 });
+        }],
+        ...[4, 9, 14].map((d): [number, () => void] => [SLAM + 0.15 + (d / (SHEET_AHEAD * 2)) * CREEP, front(d)]),
+      ],
+    };
   }
 
-  /** Lightning: seeks the best target ahead, and spreads if it meets water. */
-  private bolt(o: Vector3, dir: Vector3) {
-    const { water, particles, sky, fx, camera } = this.w;
+  /** Lightning: charge gathers in hand and cloud, a leader seeks the best target, and the strokes follow. */
+  private bolt(dir: Vector3): Cast {
+    const { player, camera, creature } = this.w, o = player.position;
     let best: Vector3 | null = null, bestScore = Infinity;
     for (const list of this.aimables) for (const a of list()) {
       v.subVectors(a.position, o);
@@ -138,42 +184,76 @@ export class Powers {
       const score = d / 46 + (1 - cos) * 1.6 - a.priority;
       if (score < bestScore) { bestScore = score; best = a.position; }
     }
-    const at = best ? best.clone() : o.clone().addScaledVector(dir, 20);
-    if (!best) at.y = Math.max(terrainHeight(at.x, at.z), this.w.waves.sample(at.x, at.z).y);
-    fx.strike(v.set(at.x + (Math.random() - 0.5) * 12, at.y + 42, at.z + (Math.random() - 0.5) * 12), at);
-    fx.strike(v.copy(o).setY(o.y + 0.7), at);
-    sky.flash(1);
-    camera.shake = Math.max(camera.shake, 0.6);
-    particles.emit({ at, count: 40, spread: 0.3, velocity: v2.set(0, 4, 0), scatter: 8, gravity: 14, life: 0.7, size: 0.16, color: [0.6, 0.9, 1], alpha: 1, glow: 1 });
-    this.push(at, 7, -1, dir, 0, 9, 7);
-    const hit = this.emit('bolt', at, 4.2, dir);
-    const sea = this.seaAt(at.x, at.z);
-    if (sea !== null && at.y - sea < 2.5) {
-      water.shock(at.x, at.z, 18);
-      this.push(at, 18, -1, dir, 0, 1.5, 3.5);
-      this.emit('bolt', v.set(at.x, sea, at.z).clone(), 18, dir, -1, true, hit.id);
-      particles.emit({ at: v.set(at.x, sea, at.z), count: 30, spread: 6, velocity: v2.set(0, 5, 0), scatter: 1.5, gravity: 12, life: 0.7, size: 0.25, color: [0.8, 0.95, 1] });
-    } else fx.ring(v.copy(at).setY(at.y + 0.2), 5, 0xfff0a0, 0.45);
+    const live = best, target = best ? best.clone() : o.clone().addScaledVector(dir, 20);
+    if (!best) target.y = Math.max(terrainHeight(target.x, target.z), this.w.waves.sample(target.x, target.z).y);
+    this.lightAt.copy(target);
+    this.lightning.call(() => creature.hand, target, (at, first) => {
+      camera.shake = Math.max(camera.shake, first ? 0.75 : 0.3);
+      if (!first) { this.push(at, 4, 1.5, 1.5); return; }
+      this.lightAt.copy(at);
+      this.push(at, 7, 9, 7);
+      this.ice.shatter(at, 1);
+      const hit = this.emit('bolt', at.clone(), 4.2, dir), sea = this.seaAt(at.x, at.z);
+      if (sea !== null && at.y - sea < 2.5) {
+        this.push(at, 18, 1.5, 3.5);
+        this.emit('bolt', new Vector3(at.x, sea, at.z), 18, dir, -1, true, hit.id);
+      }
+    });
+    return {
+      id: 'bolt', age: 0, dir, until: STRIKE, stages: [],
+      // The charge follows a moving target until the leader sets off.
+      each: (age) => { if (live && age < CHARGE && live.distanceTo(target) < 6) target.copy(live); },
+    };
+  }
+
+  /** Contact with ice, and the wave's grip on loose things, at the physics rate. */
+  private step(dt: number) {
+    const { player, physics } = this.w, p = player.center;
+    player.slip = player.motion === 'ground' && this.ice.under(p);
+    if (player.slip) this.ice.press(p, 0.3);
+    for (const { surge: s } of this.sweeps) {
+      const f = WaveField.surgeFront(s, physics.time), amp = WaveField.surgeAmp(s, physics.time) / s.amp;
+      for (const a of physics.actors) {
+        if (!a.body.isDynamic()) continue;
+        const rx = a.curP.x - s.x, rz = a.curP.z - s.z, run = rx * s.dx + rz * s.dz - f, land = terrainHeight(a.curP.x, a.curP.z);
+        if (run < -3 || run > 2.5 || Math.abs(rz * s.dx - rx * s.dz) > 12 || land < 0 || a.curP.y > land + 3.5) continue;
+        const l = a.body.linvel(), gap = Math.max(0, 9 * amp - (l.x * s.dx + l.z * s.dz)), k = a.body.mass() * gap * 5 * dt;
+        a.body.applyImpulse({ x: s.dx * k, y: k * 0.5, z: s.dz * k }, true);
+      }
+    }
   }
 
   update(dt: number) {
     for (const id of POWER_IDS) this.ready[id] = Math.min(1, this.ready[id] + dt / COOLDOWN[id]);
+    this.casts = this.casts.filter((c) => {
+      c.age += dt;
+      while (c.stages.length && c.age >= c.stages[0]![0]) c.stages.shift()![1]();
+      c.each?.(c.age, dt);
+      return c.stages.length > 0 || c.age < c.until;
+    });
     const now = this.w.physics.time;
     this.sweeps = this.sweeps.filter((s) => {
-      const amp = WaveField.surgeAmp(s.surge, now);
       if (now - s.surge.born > s.surge.life) return false;
-      if ((s.next -= dt) > 0 || amp < 1) return true;
+      if ((s.next -= dt) > 0 || WaveField.surgeAmp(s.surge, now) < 1) return true;
       s.next = 0.1;
       const f = WaveField.surgeFront(s.surge, now), { x, z, dx, dz } = s.surge;
       // Three overlapping spheres follow the front.
-      for (const side of [-10, 0, 10]) {
-        const px = x + dx * f - dz * side, pz = z + dz * f + dx * side, sea = this.seaAt(px, pz);
-        if (sea === null) continue;
-        this.emit('surge', new Vector3(px, sea, pz), 6.5, new Vector3(dx, 0, dz), -1, false, s.id);
-        this.w.particles.emit({ at: v.set(px, sea, pz), count: 5, spread: 3.5, velocity: v2.set(dx * 9, 3, dz * 9), scatter: 1.6, gravity: 10, life: 0.7, size: 0.35, color: [0.85, 0.97, 1], alpha: 0.6 });
+      for (const side of [-7, 0, 7]) {
+        const px = x + dx * f - dz * side, pz = z + dz * f + dx * side, land = terrainHeight(px, pz);
+        if (land > 9) continue;
+        this.emit('surge', new Vector3(px, Math.max(land + 1, this.w.waves.sample(px, pz).y), pz), 5.5, new Vector3(dx, 0, dz), -1, false, s.id);
       }
       return true;
     });
   }
+
+  /** Moves everything visible. Call once bodies are in their drawn places. */
+  draw(dt: number) {
+    const { player, creature } = this.w;
+    this.ice.update(dt); this.whirlwinds.update(dt); this.breakers.update(dt, player.position);
+    this.lightning.update(dt, creature.chest.clone());
+    this.light.position.copy(this.lightAt).setY(this.lightAt.y + 3.5);
+    this.light.intensity = this.lightning.glow * 260;
+  }
 }
-const v = new Vector3(), v2 = new Vector3();
+const v = new Vector3(), v2 = new Vector3(), at0 = new Vector3();

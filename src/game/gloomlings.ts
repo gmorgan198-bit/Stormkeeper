@@ -37,6 +37,8 @@ export class Gloomlings {
   onDeath: ((at: Vector3) => void)[] = [];
   onBump: (() => void)[] = [];
   defeated = 0;
+  /** Air speed at a place, and how firmly it holds (0..1). */
+  wind: (p: Vector3, out: Vector3) => number = () => 0;
   private mesh: InstancedMesh;
   private time = 0;
 
@@ -84,7 +86,7 @@ export class Gloomlings {
       switch (h.kind) {
         case 'bolt': g.hp -= 2; break;
         case 'surge': g.hp -= 2; g.velocity.addScaledVector(h.dir, 14); break;
-        case 'gale': g.hp -= 1; g.velocity.addScaledVector(h.dir, 26).y += 6; break;
+        case 'gale': g.hp -= 1; break;
         case 'frost': g.hp -= 1; g.frozen = 4.5; g.velocity.set(0, 0, 0); break;
       }
       if (g.hp <= 0 || brittle) this.kill(g);
@@ -122,7 +124,10 @@ export class Gloomlings {
         for (const o of this.list) if (o !== g && o.alive) { sep.subVectors(p, o.position).setY(0); const s = sep.length(); if (s < 2.2 && s > 0.01) to.addScaledVector(sep, ((2.2 - s) / s) * 2); }
         const height = g.draining ? heartY + Math.sin(this.time * 2 + i) * 0.5 : floor + 1.5 + Math.sin(this.time * 2.4 + i * 1.7) * 0.25;
         to.y = (height - p.y) * 3;
-        g.velocity.lerp(to, damp(2.6, dt));
+        // A whirlwind overrules where they want to go.
+        const grip = this.wind(p, air);
+        if (grip > 0.05) { to.lerp(air, grip); g.velocity.lerp(to, damp(2.6 + 5 * grip, dt)); g.yaw += grip * 9 * dt; g.draining = false; }
+        else g.velocity.lerp(to, damp(2.6, dt));
         p.addScaledVector(g.velocity, dt);
         if (p.y < floor + 0.5) p.y = floor + 0.5;
         g.yaw += angleDelta(g.yaw, Math.atan2(HEART.x - p.x, HEART.z - p.z)) * damp(6, dt);
@@ -149,5 +154,5 @@ export class Gloomlings {
     for (const f of this.onBump) f();
   }
 }
-const hidden = new Matrix4().makeScale(0, 0, 0), m = new Matrix4(), q = new Quaternion(), scale = new Vector3(), up1 = new Vector3(0, 1, 0), up = new Vector3(0, 3, 0), to = new Vector3(), sep = new Vector3();
+const hidden = new Matrix4().makeScale(0, 0, 0), m = new Matrix4(), q = new Quaternion(), scale = new Vector3(), up1 = new Vector3(0, 1, 0), up = new Vector3(0, 3, 0), to = new Vector3(), sep = new Vector3(), air = new Vector3();
 const white = new Color(1, 1, 1), ice = new Color(2.4, 3.6, 4.2);

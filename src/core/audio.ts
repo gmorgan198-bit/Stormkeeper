@@ -2,7 +2,7 @@ import type { Vector3 } from 'three';
 import type { Game } from '../game';
 import { clamp, damp, lerp } from './math';
 
-export type Sound = 'surge' | 'gale' | 'frost' | 'bolt' | 'jump' | 'land' | 'splash' | 'stone' | 'pop' | 'bump' | 'lit' | 'horn' | 'crash' | 'win' | 'lose' | 'thunder';
+export type Sound = 'surge' | 'gale' | 'frost' | 'bolt' | 'jump' | 'land' | 'splash' | 'stone' | 'pop' | 'bump' | 'lit' | 'horn' | 'crash' | 'win' | 'lose' | 'thunder' | 'strike' | 'restrike' | 'creak' | 'icebreak';
 
 /** Every sound is synthesised: filtered noise for the elements, a few oscillators for the rest. */
 export class Audio {
@@ -59,10 +59,29 @@ export class Audio {
     this.last.set(s, now);
     const k = at && this.ear ? clamp(1 - at.distanceTo(this.ear) / 90, 0.08, 1) : 1;
     switch (s) {
-      case 'surge': this.hiss(0, 1.3, 260, 1500, 0.8, 'lowpass', 0.8, 0.18); this.tone(0, 0.7, 70, 130, 0.35); break;
-      case 'gale': this.hiss(0, 0.9, 500, 2600, 0.7, 'bandpass', 1.6, 0.08); this.hiss(0.08, 0.7, 1800, 600, 0.3, 'bandpass', 3); break;
-      case 'frost': this.hiss(0, 0.5, 6000, 3000, 0.35, 'highpass'); [1870, 2490, 3320, 4150].forEach((f, i) => this.tone(i * 0.05, 0.5, f, f * 0.98, 0.09, 'triangle')); break;
-      case 'bolt': this.hiss(0, 0.16, 7000, 1500, 1, 'highpass', 0.5, 0.002); this.hiss(0.04, 1.4, 900, 60, 1, 'lowpass', 0.7, 0.01); this.tone(0, 0.5, 120, 38, 0.6, 'triangle'); break;
+      // Times below follow each power's own stages.
+      case 'surge':
+        this.hiss(0, 1.15, 300, 1300, 0.4, 'bandpass', 2.2, 0.8); for (let i = 0; i < 9; i++) this.tone(i * 0.11 + Math.random() * 0.05, 0.12, 300 + i * 40, 620 + i * 60, 0.06);
+        this.hiss(1, 3, 220, 900, 0.75, 'lowpass', 0.8, 1.3); this.tone(1, 2.6, 48, 82, 0.35, 'sine', 1);
+        this.hiss(3.5, 3, 2400, 260, 0.7, 'lowpass', 0.6, 0.12); break;
+      case 'gale':
+        this.hiss(0, 1.4, 260, 900, 0.4, 'bandpass', 2.5, 0.9);
+        this.hiss(0.5, 7.2, 420, 330, 0.6, 'bandpass', 3.2, 1.8); this.hiss(0.9, 6.2, 1100, 700, 0.22, 'bandpass', 6, 2.4); this.tone(0.6, 6.8, 46, 38, 0.22, 'sine', 2); break;
+      case 'frost':
+        this.hiss(0.38, 0.3, 2600, 700, 0.3, 'bandpass', 0.8, 0.005); this.hiss(0.4, 2.8, 4200, 7000, 0.16, 'highpass', 0.8, 0.5);
+        for (let i = 0; i < 26; i++) { const t = 0.45 + (i / 26) * 2.5 + Math.random() * 0.08, f = 1700 + Math.random() * 3600; this.tone(t, 0.05 + Math.random() * 0.12, f, f * 0.86, 0.045 + Math.random() * 0.05, 'triangle', 0.002); }
+        [0.9, 1.7, 2.5].forEach((t) => this.tone(t, 0.6, 340 + Math.random() * 80, 120, 0.09, 'sine', 0.004)); break;
+      case 'bolt':
+        this.tone(0, 1.35, 55, 130, 0.16, 'sawtooth', 1.1); this.hiss(0, 1.35, 1800, 6500, 0.16, 'bandpass', 4, 1.2);
+        for (let i = 0; i < 12; i++) this.hiss(0.1 + 1.2 * Math.sqrt(i / 12), 0.03, 6000, 3500, 0.12 + i * 0.015, 'highpass', 0.5, 0.002); break;
+      case 'strike':
+        this.hiss(0, 0.14, 8000, 1800, 1, 'highpass', 0.5, 0.002); this.tone(0, 0.6, 130, 34, 0.6, 'triangle', 0.003);
+        this.hiss(0.05, 4.2, 1100, 55, 0.9 * k, 'lowpass', 0.7, 0.02); this.hiss(0.9, 3.4, 240, 45, 0.5, 'lowpass', 0.9, 0.5); break;
+      case 'restrike': this.hiss(0, 0.1, 7000, 2200, 0.5 * k, 'highpass', 0.5, 0.002); this.hiss(0.02, 0.8, 700, 80, 0.4 * k, 'lowpass', 0.7, 0.01); break;
+      case 'creak': { const f = 180 + Math.random() * 260; this.tone(0, 0.5, f, f * 0.45, 0.12 * k, 'triangle', 0.003); this.hiss(0, 0.06, 5000, 2600, 0.16 * k, 'bandpass', 1.5, 0.002); break; }
+      case 'icebreak':
+        this.hiss(0, 0.5, 3800, 500, 0.6 * k, 'bandpass', 0.7, 0.004); this.tone(0, 0.5, 210, 60, 0.35 * k, 'triangle', 0.003);
+        for (let i = 0; i < 9; i++) { const f = 1400 + Math.random() * 2600; this.tone(0.04 + Math.random() * 0.5, 0.2, f, f * 0.9, 0.06 * k, 'triangle', 0.002); } break;
       case 'thunder': this.hiss(0.5, 3, 260, 50, 0.6, 'lowpass', 0.8, 0.4); break;
       case 'jump': this.hiss(0, 0.2, 700, 1900, 0.16); this.tone(0, 0.16, 260, 480, 0.09); break;
       case 'land': this.tone(0, 0.14, 120, 55, 0.3); this.hiss(0, 0.12, 900, 300, 0.12); break;

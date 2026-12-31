@@ -23,6 +23,10 @@ export class Ruins {
   private mesh: BatchedMesh;
   private parts = {} as Record<Shape, Fractured & { wholeId: number; pieceIds: number[] }>;
   private debris: Debris[] = [];
+  /** Blocks about to burst. A few go each frame, nearest first, so one blow never stalls the game. */
+  private bursting: { block: Block; velocity: Vector3 }[] = [];
+  private shaking: { block: Block; velocity: Vector3 }[] = [];
+  private unsettled = false;
   private free: number[] = [];
 
   constructor(scene: Scene, private physics: Physics, private particles: Particles, grain: Texture) {
@@ -50,6 +54,7 @@ export class Ruins {
 
   /** Rebuilds every structure. */
   reset() {
+    this.bursting.length = this.shaking.length = 0; this.unsettled = false;
     while (this.debris.length) this.dropDebris(0);
     for (const b of this.blocks) {
       if (b.actor) this.physics.removeActor(b.actor);
@@ -79,19 +84,36 @@ export class Ruins {
       const d = b.position.distanceTo(h.at);
       if (h.kind === 'frost') { b.brittle = true; this.mesh.setColorAt(b.instance, frosted); }
       else if (b.brittle || (h.kind === 'bolt' && d < 2.3)) broken.push(b);
-      else if (h.kind === 'bolt' || (h.kind === 'surge' && d < 9) || (h.kind === 'gale' && b.state === 'loose')) shaken.push(b);
+      else if (h.kind === 'bolt' || (h.kind === 'surge' && b.state === 'standing')) shaken.push(b);
     }
     broken.sort((a, b) => a.position.distanceToSquared(h.at) - b.position.distanceToSquared(h.at));
     const cone = h.cos > -1, blast = h.kind === 'bolt' ? 9 : 7;
     const shove = (p: Vector3) => {
       v.subVectors(p, h.at).normalize().multiplyScalar(cone ? 2 : blast);
-      if (cone) v.addScaledVector(h.dir, blast);
+      if (cone || h.kind === 'surge') v.addScaledVector(h.dir, blast);
       v.y += 3;
       return v.clone();
     };
-    for (const b of broken) this.shatter(b, shove(b.position));
-    for (const b of shaken) this.loosen(b, shove(b.position).multiplyScalar(0.45));
-    if (broken.length || shaken.length) this.settle();
+    for (const b of broken) if (!this.bursting.some((x) => x.block === b)) this.bursting.push({ block: b, velocity: shove(b.position) });
+    shaken.sort((a, b) => a.position.distanceToSquared(h.at) - b.position.distanceToSquared(h.at));
+    for (const b of shaken) if (!this.shaking.some((x) => x.block === b)) this.shaking.push({ block: b, velocity: shove(b.position).multiplyScalar(0.45) });
+  }
+
+  /** Wind works the topmost stone loose. */
+  tear(at: Vector3, radius: number) {
+    let top: Block | null = null;
+    for (const b of this.blocks) if (b.state === 'standing' && Math.hypot(b.position.x - at.x, b.position.z - at.z) < radius && (!top || b.position.y > top.position.y)) top = b;
+    if (!top) return;
+    this.loosen(top, new Vector3(0, 5, 0));
+    this.settle();
+  }
+
+  /** Breaks some stone and lets it land, so the browser has compiled that physics before play. Rebuilds afterwards. */
+  rehearse() {
+    const near = this.blocks.filter((b) => b.position.distanceTo(this.blocks[0]!.position) < 6).slice(0, 8);
+    near.forEach((b, i) => { if (i % 2) this.shatter(b, new Vector3(0, 1, 0)); else this.loosen(b, new Vector3(0, 1, 0)); });
+    for (let i = 0; i < 40; i++) { this.physics.update(1 / 60 + 1e-6); this.update(1 / 60); }
+    this.reset();
   }
 
   /** Knocks down everything the giant wave reaches. */
@@ -106,7 +128,10 @@ export class Ruins {
   }
 
   private settle() {
-    for (const i of unsupported(this.blocks.map((b) => b.plan), (j) => this.blocks[j]!.state !== 'standing')) this.loosen(this.blocks[i]!, null);
+    // A long collapse is shared out over several frames.
+    const falling = unsupported(this.blocks.map((b) => b.plan), (j) => this.blocks[j]!.state !== 'standing');
+    for (const i of falling.slice(0, 4)) this.loosen(this.blocks[i]!, null);
+    this.unsettled = falling.length > 4;
   }
 
   private release(b: Block) {
@@ -174,6 +199,8 @@ export class Ruins {
 
   update(dt: number) {
     let settle = false;
+    for (const { block, velocity } of this.bursting.splice(0, 1)) { this.shatter(block, velocity); settle = true; }
+    for (const { block, velocity } of this.shaking.splice(0, 3)) if (block.state !== 'gone') { this.loosen(block, velocity); settle = true; }
     for (const b of this.blocks) {
       if (b.state !== 'loose') continue;
       const a = b.actor!, l = a.body.linvel(), speed = Math.hypot(l.x, l.y, l.z);
@@ -184,7 +211,7 @@ export class Ruins {
       this.mesh.setMatrixAt(b.instance, m.compose(a.position, a.rotation, ONE));
       if (a.curP.y < -16) { this.physics.removeActor(a); b.actor = null; b.state = 'gone'; this.mesh.setVisibleAt(b.instance, false); }
     }
-    if (settle) this.settle();
+    if (settle || this.unsettled) this.settle();
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i]!;
       d.age += dt;

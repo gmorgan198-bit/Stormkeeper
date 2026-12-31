@@ -1,5 +1,5 @@
 import {
-  BackSide, Color, DirectionalLight, Fog, HemisphereLight, Mesh, Scene, ShaderMaterial, SphereGeometry, Vector3, type Texture,
+  BackSide, Color, DirectionalLight, Fog, HemisphereLight, Mesh, Scene, ShaderMaterial, SphereGeometry, Vector3, Vector4, type Texture,
 } from 'three';
 import { damp } from '../core/math';
 
@@ -9,6 +9,11 @@ export const env = {
   uStorm: { value: 0 },
   uFlash: { value: 0 },
   uTime: { value: 0 },
+  /** Up to two whirlwinds: x, z, radius, strength. */
+  uWhirl: { value: [new Vector4(0, 0, 1, 0), new Vector4(0, 0, 1, 0)] },
+  /** Frozen ground: centre x, z, how far the frost has run from its caster, strength. Then where the caster stood. */
+  uFrost: { value: [new Vector4(), new Vector4()] },
+  uFrostFrom: { value: [new Vector4(), new Vector4()] },
   uNoise: { value: null as Texture | null },
 };
 
@@ -60,6 +65,8 @@ export class Sky {
               cloud += uFlash * vec3(0.6, 0.75, 1.0) * n;
               c = mix(c, cloud, m * 0.88);
             }
+            // Seen through shallow water, below the horizon is open sea, not sky.
+            c = mix(c, mix(vec3(0.0, 0.16, 0.22), vec3(0.01, 0.06, 0.09), uStorm), smoothstep(-0.03, -0.14, d.y));
             gl_FragColor = vec4(c, 1.0);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>

@@ -6,7 +6,7 @@ import { terrainHeight } from './layout';
 import { SKY_GLSL, env } from './sky';
 import { WAVE_GLSL, type WaveField } from './waves';
 
-const SHORE_HALF = 160;
+export const SHORE_HALF = 160;
 
 /** Seabed heights as a texture, for depth colour and shoreline foam. */
 function shoreMap(size = 256) {
@@ -57,7 +57,7 @@ const FRAGMENT = `
 precision highp float;
 varying vec3 vWorld; varying vec2 vRest; varying vec3 vShape; varying float vPush;
 uniform float uTime; uniform sampler2D uDetail; uniform sampler2D uShore; uniform vec2 uFogRange; uniform vec4 uShock; uniform float uShockAge;
-uniform vec4 uIce[5];
+uniform vec4 uIce[5]; uniform vec4 uIceGrowth[5]; uniform sampler2D uFerns;
 ${SKY_GLSL}
 void main() {
   vec3 toEye = cameraPosition - vWorld;
@@ -108,20 +108,34 @@ void main() {
   vec3 foamColor = mix(vec3(0.93, 0.97, 0.96), vec3(0.50, 0.60, 0.66), uStorm * 0.75) * (0.72 + 0.35 * max(dot(N, uSunDir), 0.0)) + uFlash * 0.4;
   c = mix(c, foamColor, clamp(foam * 0.92 + haze, 0.0, 1.0));
 
-  // Frost creeping out from ice patches.
+  // A skin of frost feathers out ahead of the hard ice, from the caster's side.
   for (int i = 0; i < 5; i++) {
     if (uIce[i].w > 0.0) {
-      float r = length(vWorld.xz - uIce[i].xy) / uIce[i].z;
-      float f = uIce[i].w * smoothstep(1.55, 0.95, r + (lace.y - 0.5) * 0.7);
-      c = mix(c, vec3(0.66, 0.88, 0.95), f * 0.75);
+      vec2 rel = vWorld.xz - uIce[i].xy;
+      float R = uIce[i].z, r = length(rel) / R;
+      if (r < 1.5) {
+        vec3 fern = texture2D(uFerns, vRest * 0.15).rgb;
+        float reach = length(rel + uIceGrowth[i].xy * R) / (2.0 * R);
+        float front = uIceGrowth[i].z / 2.1 - reach - fern.g * 0.3;
+        float skin = smoothstep(0.0, 0.05, front) * smoothstep(1.32, 0.95, r + (lace.y - 0.5) * 0.7) * smoothstep(0.0, 0.25, uIce[i].w + 0.2 * step(uIceGrowth[i].z, 4.0));
+        float glass = skin * (0.30 + 0.4 * smoothstep(0.1, 0.6, front)), hot = smoothstep(0.0, 0.02, front) * smoothstep(0.12, 0.02, front) * step(r, 1.15);
+        c = mix(c, vec3(0.30, 0.62, 0.72) * (1.0 - uStorm * 0.4), glass);
+        c = mix(c, vec3(0.86, 0.96, 1.0) * (1.0 - uStorm * 0.35), clamp(skin * fern.r * 1.1 + hot * 0.6, 0.0, 0.95));
+      }
     }
   }
-  // Lightning spreading through the water.
+  // Current branches across the surface, flickering, and dies back along its own channels.
   if (uShockAge < 1.0) {
-    float r = length(vWorld.xz - uShock.xy);
-    float ring = smoothstep(uShock.z * uShockAge * 1.3 + 1.0, uShock.z * uShockAge * 1.3 - 5.0, r) * smoothstep(uShock.z, uShock.z * 0.5, r);
-    float vein = pow(texture2D(uDetail, vWorld.xz * 0.06 + floor(uTime * 18.0) * 0.137).b, 2.5);
-    c += vec3(0.45, 0.9, 1.0) * ring * (vein * 5.0 + 0.35) * (1.0 - uShockAge) * uShock.w;
+    vec2 rel = vWorld.xz - uShock.xy;
+    float r = length(rel) / uShock.z, spread = 1.0 - pow(1.0 - uShockAge, 4.0);
+    float beat = floor(uTime * 14.0);
+    vec2 jump = vec2(sin(beat * 12.9), cos(beat * 7.3)) * 0.02;
+    vec3 a = texture2D(uFerns, rel * 0.075 + 0.5 + jump).rgb, b = texture2D(uFerns, rel * 0.17 + jump * 3.0).rgb;
+    float channel = pow(a.r, 1.6) * 1.5 + pow(b.r, 2.2) * 0.7;
+    float on = smoothstep(spread * 1.15 + 0.05, spread * 1.15 - 0.3, r + a.g * 0.25) * (1.0 - smoothstep(0.7, 1.0, r));
+    float flicker = 0.55 + 0.45 * sin(uTime * 61.0) * sin(uTime * 37.0);
+    float fade = pow(1.0 - uShockAge, 1.4) * uShock.w;
+    c += (vec3(0.35, 0.72, 1.0) * channel * 3.4 * flicker + vec3(0.05, 0.22, 0.42) * exp(-r * 2.5) * 2.0) * on * fade;
   }
 
   float alpha = clamp(1.0 - exp(-depth * 0.75) + fresnel * 0.5 + foam * 0.9, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
@@ -134,13 +148,14 @@ void main() {
 
 export class Water {
   mesh: Mesh<BufferGeometry, ShaderMaterial>;
-  private uniforms;
+  /** Shared with the breaker, which is made of the same water. */
+  uniforms;
 
-  constructor(private scene: Scene, private field: WaveField, detail: Texture, segments: number) {
+  constructor(private scene: Scene, private field: WaveField, detail: Texture, ferns: Texture, segments: number) {
     this.uniforms = {
       ...env,
       ...Object.fromEntries(Object.entries(field.gpu).map(([k, value]) => [k, { value }])),
-      uDetail: { value: detail }, uShore: { value: shoreMap() },
+      uDetail: { value: detail }, uFerns: { value: ferns }, uShore: { value: shoreMap() }, uIceGrowth: { value: field.iceGrowth },
       uCenter: { value: new Vector2() }, uFogRange: { value: new Vector2(90, 520) },
       uShock: { value: new Vector4() }, uShockAge: { value: 1 },
     };
@@ -163,7 +178,7 @@ export class Water {
   update(dt: number, displayTime: number, eye: Vector3) {
     this.field.present(displayTime);
     this.uniforms.uCenter.value.set(eye.x, eye.z);
-    this.uniforms.uShockAge.value = Math.min(1, this.uniforms.uShockAge.value + dt * 1.25);
+    this.uniforms.uShockAge.value = Math.min(1, this.uniforms.uShockAge.value + dt / 2.6);
     const s = env.uStorm.value;
     this.uniforms.uFogRange.value.set(90 - 50 * s, 520 - 140 * s);
   }
