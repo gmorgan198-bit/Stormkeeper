@@ -64,7 +64,7 @@ of it the physics engine.
 - **GPU driver differences.** Shaders ran on SwiftShader only, not on Adreno, Mali or PowerVR.
 - **Sound.** The code runs without errors, but nobody has listened to it. Volumes and tone are guesses.
 - **Vibration, full screen, Add to Home screen, and Android's edge-swipe back gesture** near the joystick.
-- **Difficulty with a person playing.** The automated player teleports between beacons and never misses. Travel time, enemy
+- **Difficulty with a person playing.** The automated player teleports between beacons, a second test runs the route, and neither plays like a person. Enemy
   pressure and the finale need a human opinion.
 - **Automatic resolution scaling** is unit tested, but not seen reacting to a real slow GPU.
 - **The live GitHub Pages site**, until Pages is switched on.
