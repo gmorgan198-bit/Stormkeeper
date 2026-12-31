@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { stickValue } from '../../src/core/input';
+import { ResolutionScaler } from '../../src/core/resolution';
 import { FpsMeter } from '../../src/core/fps';
 import { angleDelta } from '../../src/core/math';
 import { HEART, HILL, ISLES, SPAWN, STORM_BEACON, TIDE_BEACON, terrainHeight, terrainNormalY } from '../../src/world/layout';
@@ -40,5 +41,23 @@ describe('island layout', () => {
     for (const i of ISLES) for (let a = 0; a < 6.28; a += 0.3) {
       expect(terrainHeight(i.x + Math.cos(a) * i.r * 1.2, i.z + Math.sin(a) * i.r * 1.2)).toBeLessThan(0);
     }
+  });
+});
+
+describe('resolution scaler', () => {
+  const feed = (r: ResolutionScaler, fps: number, n: number) => { for (let i = 0; i < n; i++) r.reading(fps); };
+  it('drops when slow, stops at a floor, and recovers', () => {
+    const r = new ResolutionScaler();
+    feed(r, 35, 3); expect(r.scale).toBeCloseTo(0.87);
+    feed(r, 20, 40); expect(r.scale).toBe(0.55); expect(r.exhausted).toBe(true);
+    feed(r, 60, 200); expect(r.scale).toBe(1);
+  });
+  it('waits longer after sharpening too early', () => {
+    const r = new ResolutionScaler();
+    feed(r, 40, 3);
+    let raises = 0;
+    // A device that only holds 60 below full sharpness.
+    for (let i = 0; i < 300; i++) { const before = r.scale; r.reading(r.scale > 0.9 ? 40 : 60); if (r.scale > before) raises++; }
+    expect(raises).toBeLessThan(8);
   });
 });

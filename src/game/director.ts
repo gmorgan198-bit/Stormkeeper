@@ -32,7 +32,7 @@ export class Director {
   constructor(private g: Game, grain: Texture) {
     this.beacons = new Beacons(g.scene, g.physics, grain);
     this.gloom = new Gloomlings(g.scene, g.waves, g.particles, g.fx, g.player);
-    this.gloom.onBump.push(() => { g.creature.hurt(); g.camera.shake = 0.5; g.audio?.play('bump'); });
+    this.gloom.onBump.push(() => { g.creature.hurt(); g.camera.shake = 0.5; g.audio?.play('bump'); buzz(60); });
     this.gloom.onDeath.push((at) => g.audio?.play('pop', at));
     g.powers.onHit.push((h) => this.hit(h));
     g.powers.aimables.unshift(() => this.gloom.aimables(), () => this.openTargets());
@@ -82,12 +82,12 @@ export class Director {
         break;
       case 'clash':
         if (this.giant) this.giant.amp = GIANT_AMP * (0.3 + 0.7 * (e.left / WAVE_POWER));
-        camera.shake = 0.9; audio?.play('crash');
+        camera.shake = 0.9; audio?.play('crash'); buzz(90);
         if (e.left) hud.toast(e.left > 1 ? 'It is weakening. Again.' : 'Almost broken. One more.', 2.5);
         break;
       case 'impact': {
         hud.toast('The wave hit the island. Hold on.', 3.5);
-        camera.shake = 1.2; audio?.play('crash');
+        camera.shake = 1.2; audio?.play('crash'); buzz(180);
         this.g.ruins.flood(new Vector3(HEART.x, 4, HEART.z), 13, new Vector3(0, 0, -1));
         for (let i = -4; i <= 4; i++) particles.emit({ at: v.set(i * 5, 2.5, SHORE_Z - 6), count: 22, spread: 2.5, velocity: v2.set(0, 7, -9), scatter: 3.5, gravity: 11, life: 1.8, size: 0.7, color: [0.8, 0.94, 1], alpha: 0.7 });
         if (this.g.player.position.z > 8 && this.g.player.position.y < 7) { this.g.player.impulse.z -= 18; this.g.player.launch(9); }
@@ -182,3 +182,4 @@ export class Director {
   }
 }
 const v = new Vector3(), v2 = new Vector3(), up = new Vector3(0, 4, 0);
+const buzz = (ms: number) => { try { navigator.vibrate?.(ms); } catch { /* not allowed */ } };

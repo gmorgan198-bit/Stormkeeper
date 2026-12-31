@@ -20,7 +20,6 @@ function geometry(): BufferGeometry {
     const k = 1 - 0.55 * t * t;
     p.setXYZ(i, p.getX(i) * k, y * (1 + 0.75 * t * t), p.getZ(i) * k);
   }
-  body.computeVertexNormals();
   const horn = (s: number) => { const h = new SphereGeometry(0.13, 6, 5).scale(0.7, 2.1, 0.7).rotateZ(-s * 0.5).translate(s * 0.3, 0.58, -0.05).toNonIndexed(); return h; };
   const eye = (s: number) => new SphereGeometry(0.1, 8, 6).scale(1.35, 0.7, 0.5).rotateZ(s * 0.35).translate(s * 0.22, 0.12, 0.54).toNonIndexed();
   const tint = (g: BufferGeometry, top: number, low: number, glow: number) => {
@@ -29,7 +28,7 @@ function geometry(): BufferGeometry {
     g.setAttribute('color', new BufferAttribute(c, 3)); g.setAttribute('aGlow', new BufferAttribute(e, 1)); g.deleteAttribute('uv');
     return g;
   };
-  return mergeGeometries([tint(body, 0x3a2350, 0x7a3f8f, 0.12), tint(horn(1), 0x5b3470, 0x3a2350, 0), tint(horn(-1), 0x5b3470, 0x3a2350, 0), tint(eye(1), 0xffb13d, 0xffb13d, 2), tint(eye(-1), 0xffb13d, 0xffb13d, 2)])!;
+  return mergeGeometries([tint(body, 0x3a2350, 0x7a3f8f, 0.12), tint(horn(1), 0x5b3470, 0x3a2350, 0), tint(horn(-1), 0x5b3470, 0x3a2350, 0), tint(eye(1), 0xffa31f, 0xffa31f, 0.8), tint(eye(-1), 0xffa31f, 0xffa31f, 0.8)])!;
 }
 
 /** Storm spirits that drift in from the sea to drain the Heartstone. One instanced draw call. */

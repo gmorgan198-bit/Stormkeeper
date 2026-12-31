@@ -128,7 +128,7 @@ export class Hud {
 
   loading(text: string) { this.play.textContent = text; }
   ready() { this.play.textContent = 'Play'; this.play.disabled = false; }
-  hideTitle() { this.title.hidden = true; this.root.classList.add('playing'); }
+  hideTitle() { this.title.hidden = true; this.root.classList.add('playing'); this.measure(); }
 
   fps(text: string) { this.fpsEl.textContent = text; }
   /** ready: 0 just used, 1 available. */
