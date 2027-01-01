@@ -63,6 +63,8 @@ export class Hud {
   private petals = new Map<PowerId, HTMLElement>();
   private pips: HTMLElement[] = [];
   private taught = new Set<PowerId>();
+  private current: PowerId | null = null;
+  private previous: PowerId | null = null;
   private queue: [string, number][] = [];
   private busy = 0;
   private bannerTimer = 0;
@@ -137,11 +139,14 @@ export class Hud {
       p.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); this.input.choose(id); this.open(false); });
       this.petals.set(id, p);
     }
-    let from: { id: number; x: number; y: number; over: PowerId | null; had: boolean } | null = null;
+    let from: { id: number; x: number; y: number; over: PowerId | null; had: boolean; at: number } | null = null;
     const over = (dx: number, dy: number) => (Math.hypot(dx, dy) < 24 ? null : POWER_IDS.reduce((a, b) => (PETALS[b][0] * dx + PETALS[b][1] * dy > PETALS[a][0] * dx + PETALS[a][1] * dy ? b : a)));
-    pick.addEventListener('pointerdown', (ev) => { ev.preventDefault(); if (from) return; from = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, over: null, had: this.choosing }; try { pick.setPointerCapture(ev.pointerId); } catch { /* synthetic pointer */ } this.open(true); });
+    pick.addEventListener('pointerdown', (ev) => { ev.preventDefault(); if (from) return; from = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, over: null, had: this.choosing, at: performance.now() }; try { pick.setPointerCapture(ev.pointerId); } catch { /* synthetic pointer */ } this.open(true); });
     pick.addEventListener('pointermove', (ev) => { if (ev.pointerId !== from?.id) return; const now = over(ev.clientX - from.x, ev.clientY - from.y); if (now && now !== from.over) buzz(6); from.over = now; for (const [id, p] of this.petals) p.classList.toggle('over', id === from.over); });
-    const done = (ev: PointerEvent) => { if (ev.pointerId !== from?.id) return; const f = from; from = null; if (f.over) { this.input.choose(f.over); this.open(false); } else if (f.had) this.open(false); };
+    const done = (ev: PointerEvent) => { if (ev.pointerId !== from?.id) return; const f = from; from = null; if (f.over) { this.input.choose(f.over); this.open(false); } else if (f.had) this.open(false);
+      // A quick tap swaps back to the element used before. Holding leaves the wheel open.
+      else if (ev.type === 'pointerup' && this.previous && performance.now() - f.at < 220) { this.input.choose(this.previous); this.open(false); }
+    };
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) pick.addEventListener(t, done);
     document.addEventListener('pointerdown', (ev) => { if (this.choosing && !pad.contains(ev.target as Node)) this.open(false); });
   }
@@ -176,6 +181,10 @@ export class Hud {
     this.toggle(pages.options!, 'Vibration', () => settings.haptics, (v) => { settings.haptics = v; });
     this.slider(pages.options!, 'Button size', [0.8, 1.25], () => settings.size, (v) => { settings.size = v; });
     this.slider(pages.options!, 'Look speed', [0.5, 2], () => settings.look, (v) => { settings.look = v; });
+    this.slider(pages.options!, 'Stick sensitivity', [0.6, 1.6], () => settings.stick, (v) => { settings.stick = v; });
+    this.slider(pages.options!, 'Camera distance', [0.7, 1.5], () => settings.distance, (v) => { settings.distance = v; });
+    this.toggle(pages.options!, 'Camera follows you', () => settings.follow, (v) => { settings.follow = v; });
+    this.toggle(pages.options!, 'Invert up and down', () => settings.invert, (v) => { settings.invert = v; });
     this.toggle(pages.options!, 'Show FPS', () => settings.showFps, (v) => { settings.showFps = v; });
     this.button(pages.options!, 'Full screen', '', () => {
       if (document.fullscreenElement) void document.exitFullscreen();
@@ -226,7 +235,7 @@ export class Hud {
     b.addEventListener('click', tap);
     return b;
   }
-  /** Settings that the game changed by itself. */
+  /** Shows settings that changed outside the menu: a pinch moves one, a slow phone another. */
   refresh() { for (const f of this.shown) f(); }
   private shown: (() => void)[] = [];
   private toggle(parent: HTMLElement, text: string, get: () => boolean, set: (v: boolean) => void) {
@@ -238,11 +247,13 @@ export class Hud {
   private slider(parent: HTMLElement, text: string, [lo, hi]: [number, number], get: () => number, set: (v: number) => void) {
     const label = el('label', 'toggle', parent, text), input = el('input', '', label) as HTMLInputElement;
     input.type = 'range'; input.min = `${lo}`; input.max = `${hi}`; input.step = '0.05'; input.value = `${get()}`;
+    this.shown.push(() => { input.value = `${get()}`; });
     input.addEventListener('input', () => { set(Number(input.value)); this.applySettings(); this.on.settings(this.settings); });
   }
   private applySettings() { this.e.fps!.hidden = !this.settings.showFps; this.root.style.setProperty('--size', `${this.settings.size}`); }
 
-  openMenu(tab = 'map') { if (!this.e.title!.hidden || !this.e.menu!.hidden) return; this.open(false); this.turn(tab); this.chart(); this.e.menu!.hidden = false; this.on.pause(true); }
+  openMenu(tab = 'map') { if (!this.e.title!.hidden || !this.e.menu!.hidden) return; this.open(false); this.turn(tab); this.chart(); this.refresh(); this.e.menu!.hidden = false; this.on.pause(true); }
+  get menuOpen() { return !this.e.menu!.hidden; }
   closeMenu() { this.e.menu!.hidden = true; this.on.pause(false); }
 
   ready() { this.play.textContent = 'Play'; this.play.disabled = false; }
@@ -255,6 +266,8 @@ export class Hud {
   choose(id: PowerId, quiet = false) {
     const e = this.e;
     this.root.dataset.element = id;
+    if (this.current && this.current !== id) this.previous = this.current;
+    this.current = id;
     for (const b of [e.cast!, e.pick!]) b.querySelector('svg')!.outerHTML = svg(id);
     for (const [p, n] of this.petals) n.classList.toggle('on', p === id);
     if (quiet || this.taught.has(id)) return;
@@ -349,7 +362,8 @@ export class Hud {
     this.toast('Left thumb moves. Right thumb looks around.', 4.5);
     this.toast('Hold the big button to pour water. Slide on it to aim.', 5);
     this.toast('Tap the star for a quick burst. Hold it for a great power.', 5);
-    this.toast('Press the small drop and slide to change element.', 5);
+    this.toast('Press the small drop and slide to change element. Tap it to swap back.', 5);
+    this.toast('Double tap the view to look ahead. Pinch to zoom.', 5);
     this.toast('The double arrow dodges. Nothing can touch you in the middle of one.', 5);
   }
 }

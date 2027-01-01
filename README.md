@@ -48,4 +48,9 @@ A day lasts 12 minutes and ends in a night of stars, fireflies and bolder foes. 
 Cinder Isle lies to the north-west. Lava burns, but ice turns it to stone. Wake its three altars, each with the element it is made of,
 to open the Kiln.
 
+Tap the element button to swap back to the last one. Double tap the view to look ahead, and pinch to zoom.
+
+With a controller: left stick moves, right stick looks, A jumps, B dodges, X or RT pours, Y bursts (hold for the great
+power), LB and RB change element, LT locks on, R3 looks ahead, Start opens and closes the menu.
+
 On a computer: WASD, mouse drag and space.
