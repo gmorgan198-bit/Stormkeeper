@@ -1,6 +1,6 @@
 import {
   BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh,
-  MeshLambertMaterial, PlaneGeometry, Quaternion, Scene, Vector3, type Texture,
+  MeshLambertMaterial, PlaneGeometry, Quaternion, Scene, Vector3, type Camera, type Texture,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, fbm, lerp, rng, smoothstep } from '../core/math';
@@ -8,6 +8,7 @@ import { RAPIER, groups, type Actor, type Physics } from '../physics';
 import { GROUND_GLSL, type Bounds, type Earth } from './earth';
 import { CELL, CINDER, HOLLOW, MAIN, PINES, SEA_FLOOR, SPAN, STORM, TIDE, gridX, heatAt, heights, natural, naturalHeight, openGround, pathAt, terrainHeight, terrainNormalY, type Isle } from './layout';
 import { LIVING_GLSL } from './living';
+import { Patches, Sight, type Thinning } from './patches';
 import { env } from './sky';
 
 const C = (hex: number) => new Color(hex);
@@ -313,7 +314,7 @@ interface Tree { kind: number; i: number; at: Vector3; scale: Vector3; turn: Qua
 const LOOSE = 6;
 
 export class Terrain {
-  private grass!: InstancedMesh;
+  private grass!: Patches;
   private grassMax = 6400;
   private tiles: Tile[] = [];
   private stale = new Set<Tile>();
@@ -324,8 +325,8 @@ export class Terrain {
   private clock = 0;
   private floor: Mesh;
   private trees: Tree[] = [];
-  private woods: { fixed: InstancedMesh; loose: InstancedMesh }[] = [];
-  private rocks!: { mesh: InstancedMesh; spots: Vector3[]; sizes: number[]; colliders: RAPIER.Collider[] };
+  private woods: { fixed: Patches; loose: InstancedMesh }[] = [];
+  private rocks!: { mesh: Patches; spots: Vector3[]; sizes: number[]; colliders: RAPIER.Collider[] };
   /** A tree came out of the ground. */
   onUproot: (at: Vector3) => void = () => {};
 
@@ -347,9 +348,8 @@ export class Terrain {
     for (let j = t(b.j0 - 2); j <= t(b.j1 + 1); j++) for (let i = t(b.i0 - 2); i <= t(b.i1 + 1); i++) this.stale.add(this.tiles[j * TILES + i]!);
     const x0 = gridX(b.i0), x1 = gridX(b.i1), z0 = gridX(b.j0), z1 = gridX(b.j1), inside = (p: Vector3) => p.x >= x0 && p.x <= x1 && p.z >= z0 && p.z <= z1;
     for (const tree of this.trees) if (!tree.loose && inside(tree.at) && this.earth.soilAt(tree.at.x, tree.at.z) > 0.4 && Math.abs(this.earth.offset(tree.at.x, tree.at.z)) > 0.6) this.uproot(tree);
-    const r = this.rocks; let any = false;
-    r.spots.forEach((p, i) => { if (!inside(p)) return; any = true; const y = terrainHeight(p.x, p.z); r.mesh.getMatrixAt(i, m4); m4.elements[13] = y - 0.1; r.mesh.setMatrixAt(i, m4); r.colliders[i]!.setTranslation({ x: p.x, y: y - 0.1, z: p.z }); });
-    if (any) r.mesh.instanceMatrix.needsUpdate = true;
+    const r = this.rocks;
+    r.spots.forEach((p, i) => { if (!inside(p)) return; const y = terrainHeight(p.x, p.z); r.mesh.get(i, m4); m4.elements[13] = y - 0.1; r.mesh.set(i, m4); r.colliders[i]!.setTranslation({ x: p.x, y: y - 0.1, z: p.z }); });
   }
 
   /** Roots and all: from here on it is a loose thing like any other. */
@@ -362,7 +362,7 @@ export class Terrain {
     const body = this.physics.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(t.at.x, Math.max(t.at.y, terrainHeight(t.at.x, t.at.z)) + tall + 0.3, t.at.z).setRotation(t.turn).setLinvel(Math.cos(a) * 4.5, 4.5, Math.sin(a) * 4.5).setAngvel({ x: Math.sin(a) * 1.1, y: 0, z: -Math.cos(a) * 1.1 }).setAngularDamping(0.7).setLinearDamping(0.1));
     this.physics.world.createCollider(RAPIER.ColliderDesc.capsule(tall * 0.8, 0.34).setDensity(0.5).setFriction(0.9).setCollisionGroups(groups('debris')), body);
     t.loose = this.physics.addActor(body, { floats: [new Vector3(0, tall * 0.7, 0), new Vector3(0, -tall * 0.7, 0)], buoyancy: 1.7, draft: 0.7 });
-    this.woods[t.kind]!.fixed.setMatrixAt(t.i, GONE); this.woods[t.kind]!.fixed.instanceMatrix.needsUpdate = true;
+    this.woods[t.kind]!.fixed.set(t.i, GONE);
     this.onUproot(t.at);
   }
   private retire(t: Tree) {
@@ -397,12 +397,21 @@ export class Terrain {
         if (t.age < 0 ? Math.abs(this.earth.offset(t.at.x, t.at.z)) > 0.1 : false) continue;
         t.age += dt;
         const k = smoothstep(-2.5, 0, t.age);
-        wood.fixed.setMatrixAt(t.i, m4.compose(v.set(t.at.x, t.at.y - 0.2, t.at.z), t.turn, sz.copy(t.scale).multiplyScalar(k))); wood.fixed.instanceMatrix.needsUpdate = true;
+        wood.fixed.set(t.i, m4.compose(v.set(t.at.x, t.at.y - 0.2, t.at.z), t.turn, sz.copy(t.scale).multiplyScalar(k)));
         if (t.age >= 0) t.collider.setEnabled(true);
       }
     }
     for (const w of this.woods) w.loose.visible = this.trees.some((t) => t.loose && this.woods[t.kind] === w);
   }
+  /** Pulls the nearest standing tree within r out by the roots. */
+  pluck(x: number, z: number, r: number) {
+    let best: Tree | null = null, near = r;
+    for (const t of this.trees) { const d = Math.hypot(t.at.x - x, t.at.z - z); if (!t.loose && t.collider.isEnabled() && d < near) { near = d; best = t; } }
+    if (best) this.uproot(best);
+    return !!best;
+  }
+  /** Takes away loose trees within r of a point. Returns how many. */
+  gulp(at: Vector3, r: number) { let n = 0; for (const t of this.trees) if (t.loose && t.age > 0.5 && t.loose.position.distanceTo(at) < r) { this.retire(t); n++; } return n; }
   reset() { for (const t of this.trees) if (t.loose || !t.collider.isEnabled()) { this.retire(t); t.age = -0.01; } }
   get uprooted() { return this.trees.filter((t) => t.loose).length; }
 
@@ -420,19 +429,16 @@ export class Terrain {
   }
 
   private plants(grain: Texture) {
-    const r = rng(5), m = new Matrix4(), q = new Quaternion(), up = new Vector3(0, 1, 0), s = new Vector3();
-    const instanced = (g: BufferGeometry, mat: MeshLambertMaterial, spots: Vector3[], scale: () => number, sink: number, shadow = true) => {
-      const mesh = new InstancedMesh(g, mat, spots.length), forms: { scale: Vector3; turn: Quaternion }[] = [];
-      spots.forEach((p, i) => {
+    const r = rng(5), q = new Quaternion(), up = new Vector3(0, 1, 0), s = new Vector3();
+    const instanced = (g: BufferGeometry, mat: MeshLambertMaterial, spots: Vector3[], scale: () => number, sink: number, side: number, thinning?: Thinning) => {
+      const at: Matrix4[] = [], forms: { scale: Vector3; turn: Quaternion }[] = [];
+      spots.forEach((p) => {
         const k = scale();
         q.setFromAxisAngle(up, r() * Math.PI * 2);
-        mesh.setMatrixAt(i, m.compose(new Vector3(p.x, p.y - sink, p.z), q, s.set(k, k * lerp(0.9, 1.15, r()), k)));
+        at.push(new Matrix4().compose(new Vector3(p.x, p.y - sink, p.z), q, s.set(k, k * lerp(0.9, 1.15, r()), k)));
         forms.push({ scale: s.clone(), turn: q.clone() });
       });
-      mesh.castShadow = shadow; mesh.receiveShadow = shadow;
-      mesh.computeBoundingSphere();
-      this.scene.add(mesh);
-      return { mesh, forms };
+      return { mesh: new Patches(this.scene, g, mat, at, side, !thinning, thinning), forms };
     };
     const palms = [...this.scatter(MAIN, 34, 11, 1.2, 3.6, 5.5), ...this.scatter(TIDE, 5, 12, 1, 4, 4), ...this.scatter(STORM, 5, 13, 0.9, 3.5, 4)];
     // A thick wood at Whisper Pines, and strays elsewhere.
@@ -440,7 +446,7 @@ export class Terrain {
     const pines = [...this.scatter({ name: '', ...PINES, r: 20 }, 34, 22, 2.6, 12, 2.9).filter((p) => near(p) > 7), ...this.scatter(MAIN, 42, 21, 3.6, 21, 4).filter((p) => near(p) > 20)];
     const leaf = (rooted: boolean) => clearing(sway(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), 0.012, 1.8, rooted), rooted ? 'rooted' : 'loose');
     for (const [kind, [g, spots, size]] of ([[palmGeometry(), palms, () => 0.85 + r() * 0.35], [pineGeometry(), pines, () => 0.9 + r() * 0.6]] as const).entries()) {
-      const { mesh, forms } = instanced(g, leaf(true), spots, size, 0.2), loose = new InstancedMesh(g, leaf(false), LOOSE);
+      const { mesh, forms } = instanced(g, leaf(true), spots, size, 0.2, 9), loose = new InstancedMesh(g, leaf(false), LOOSE);
       for (let i = 0; i < LOOSE; i++) loose.setMatrixAt(i, GONE);
       loose.castShadow = true; loose.frustumCulled = false; loose.visible = false; this.scene.add(loose); this.woods.push({ fixed: mesh, loose });
       spots.forEach((p, i) => this.trees.push({ kind, i, at: p, ...forms[i]!, collider: this.physics.fixed(RAPIER.ColliderDesc.capsule(1.6, 0.3).setTranslation(p.x, p.y + 1.7, p.z)), loose: null, slot: 0, age: 0 }));
@@ -457,7 +463,7 @@ export class Terrain {
     const rocks = [...this.scatter(MAIN, 46, 31, -1.5, 24, 4.5, 1.05), ...this.scatter(STORM, 9, 32, -1.5, 3, 3, 1.1), ...this.scatter(TIDE, 7, 33, -1.5, 4, 3, 1.1)];
     const sizes = rocks.map(() => 0.6 + r() ** 2 * 1.7);
     let i = 0;
-    const { mesh: stones } = instanced(rock, new MeshLambertMaterial({ vertexColors: true, map: grain }), rocks, () => sizes[i++]!, 0.1);
+    const { mesh: stones } = instanced(rock, new MeshLambertMaterial({ vertexColors: true, map: grain }), rocks, () => sizes[i++]!, 0.1, 9);
     this.rocks = { mesh: stones, spots: rocks, sizes, colliders: rocks.map((p, k) => this.physics.fixed(RAPIER.ColliderDesc.ball(sizes[k]! * 0.82).setTranslation(p.x, p.y - 0.1, p.z))) };
 
     const blade: number[] = [];
@@ -472,10 +478,13 @@ export class Terrain {
     const spots = [...this.scatter(MAIN, this.grassMax - 300, 41, 2.3, 24, 0, 0.95, 0), ...this.scatter(STORM, 200, 42, 2, 4, 0, 0.95, 0), ...this.scatter(TIDE, 100, 43, 1.9, 5, 0, 0.95, 0)];
     // Shuffled, so that a lower count thins the field evenly.
     for (let k = spots.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [spots[k], spots[j]] = [spots[j]!, spots[k]!]; }
-    this.grass = instanced(g, sway(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), 0.16, 1.5), spots, () => 0.8 + r() * 0.9, 0.03, false).mesh;
+    this.grass = instanced(g, sway(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), 0.16, 1.5), spots, () => 0.8 + r() * 0.9, 0.03, 13, { near: 22, far: 75, least: 0.25 }).mesh;
     this.grassMax = spots.length;
   }
 
-  setGrass(count: number) { this.grass.count = Math.min(count, this.grassMax); }
+  setGrass(count: number) { this.grass.share = Math.min(1, count / this.grassMax); }
+  private sight = new Sight();
+  /** Leaves out what the camera cannot see. Call once the camera has moved. */
+  cull(camera: Camera) { this.sight.look(camera); for (const p of [this.grass, this.rocks.mesh, ...this.woods.map((w) => w.fixed)]) p.cull(this.sight); }
 }
 const GONE = new Matrix4().makeScale(0, 0, 0), m4 = new Matrix4(), v = new Vector3(), sz = new Vector3();

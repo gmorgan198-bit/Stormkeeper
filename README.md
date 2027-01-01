@@ -18,7 +18,7 @@ See [PLAN.md](PLAN.md) for the design and [PROGRESS.md](PROGRESS.md) for status 
 
 Wander. The bar at the top names somewhere worth going, and tapping it opens the map. There are 13 places to find, 8 camps to
 clear (three with guardians), 14 chests (two on the sea bed, one under the grass) and 76 storm shards. Every 20 shards make your powers stronger, and some chests hold a
-heart. Each time you grow in power, and for each guardian you beat, you choose one of three boons. There are 16 in all. Falling in a fight costs nothing but the walk back. Progress is kept on the device.
+heart. Each time you grow in power, and for each guardian you beat, you choose one of three boons. There are 16 in all. Falling in a fight costs nothing but the walk back. Progress is kept on the device, in three slots if you like.
 
 Left thumb moves, right thumb looks. At full tilt you skim over the sea. Hold jump to glide.
 
@@ -27,7 +27,8 @@ Left thumb moves, right thumb looks. At full tilt you skim over the sea. Hold ju
 | Big button, held | F | Pours the element in hand. Slide on the button to aim |
 | Star, tapped | E | A quick burst |
 | Star, held | E, held | The element's great power |
-| Open hand, held | G | Takes hold of the world. Look about to steer, let go to finish. Its rim shows the strength left |
+| Open hand, tapped | G | Takes the element up into the hand. Tapped again, throws it |
+| Open hand, held | G, held | Takes hold of the world. Look about to steer, let go to finish. Its rim shows the strength left |
 | Double arrow | Shift or Q | Dodge. Nothing can touch you in the first third of a second. Timed just as a blow lands, it slows time and readies your burst |
 | Small element button | 1 to 7 | Press and slide to choose an element |
 | Brackets, near a foe | R or Tab | Lock on |
@@ -51,6 +52,28 @@ Left thumb moves, right thumb looks. At full tilt you skim over the sea. Hold ju
 | Lightning | A bolt that stays, and burns a trench where it is dragged | At sea, blasts the water |
 | Fire | Melts a pit, then blows, and leaves a small volcano | At sea, boils it, then blows |
 | Space | Lifts soil, sea and foes, then drops them all at once | |
+
+## In the hand
+
+Tap the open hand and a piece of the element hangs over your palm. It comes along as you walk.
+
+| Do this | Key or mouse | And it |
+|---|---|---|
+| Flick it | Drag and let go, or G | Flies. A faster flick goes further, and a bent one curves |
+| Draw circles on it | | Winds up, for a harder throw |
+| Rest a finger on it, hold the hand button, or spread two fingers | G held, or the wheel | Grows, up to three times the size |
+| Tap an element beside it | 1 to 7 | Takes it in: a rock burns, then melts, water freezes, ice carries lightning |
+| Shatter | C | Breaks into 40 pieces. Again draws them together |
+| Tap a foe | | Is aimed at them |
+| | Z | Falls apart |
+
+While it flies, look about to steer it, flick up to hurry it, flick down (Z) to call it back, and tap (C) to burst it in the air.
+A flat throw skips over the sea. A black hole pulls harder and further the bigger you make it, and a giant one takes trees, sea and ground with it.
+
+## Kept journeys
+
+The journey is written down every 20 seconds, when something is found, and when you leave. The Saves page in the menu has three slots to keep a copy in,
+and restarts from the beginning. The journey you leave that way is set aside, so a restart can be undone.
 
 The ground keeps its scars for a few minutes, then closes when you are not near. Trees come out by the roots and grow back.
 

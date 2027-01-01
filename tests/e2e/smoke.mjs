@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-const all = ['controls', 'water', 'powers', 'mixing', 'ruins', 'fight', 'adventure', 'travel', 'cinder', 'boons', 'shaping'];
+const all = ['controls', 'water', 'powers', 'mixing', 'ruins', 'fight', 'adventure', 'travel', 'cinder', 'boons', 'shaping', 'conjure'];
 const queue = process.argv.length > 2 ? process.argv.slice(2) : [...all];
 const runner = fileURLToPath(new URL('./run-suite.mjs', import.meta.url));
 

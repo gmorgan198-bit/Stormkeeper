@@ -1,4 +1,5 @@
 import { clamp } from './math';
+import { Twirl, readSwipe, type Dot, type Swipe } from './swipe';
 
 export type PowerId = 'surge' | 'gale' | 'frost' | 'bolt' | 'ember' | 'star' | 'stone';
 export const POWER_IDS: PowerId[] = ['surge', 'gale', 'frost', 'bolt', 'ember', 'star', 'stone'];
@@ -14,7 +15,7 @@ export function stickValue(dx: number, dy: number, radius: number, dead = 0.12) 
 export const stepElement = (id: PowerId, step: number): PowerId => POWER_IDS[(POWER_IDS.indexOf(id) + step + POWER_IDS.length) % POWER_IDS.length]!;
 
 /** Standard gamepad button numbers. */
-const PAD = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, start: 9, r3: 11 };
+const PAD = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, start: 9, r3: 11, up: 12, down: 13, left: 14, right: 15 };
 const STICK_RADIUS = 56;
 /** A press this short and still counts as a tap; two taps this close recentre the view. */
 const TAP = 0.22, DOUBLE_TAP = 0.35;
@@ -35,6 +36,29 @@ export class Input {
   castHeld = false;
   /** The open hand is down: take hold of the world. */
   shapeHeld = false;
+  /** When the open hand went down. A tap takes something up, or throws it. */
+  private handAt = -1;
+  private handTap = false;
+  /** Where the thing in hand is on the glass, in pixels, so that a finger can take hold of it. */
+  zone: { x: number; y: number; r: number } | null = null;
+  /** Something is in the air: a flick up or down on the view is meant for it. */
+  flight = false;
+  private grabId = -1;
+  private grabAt = { x: 0, y: 0 };
+  private dots: Dot[] = [];
+  private seen: Dot[] = [];
+  private twirl = new Twirl();
+  private wound = 0;
+  private rest = 0;
+  private squeezeId = -1;
+  private squeezeAt = { x: 0, y: 0 };
+  private squeezed = 1;
+  private swipe: Swipe | null = null;
+  private flicked: 'up' | 'down' | null = null;
+  private tapped: { x: number; y: number } | null = null;
+  private cut = false;
+  private back = false;
+  private mixIn = false;
   /** When the left trigger went down, to tell a tap from a hold. */
   private gripAt = -1;
   /** An element chosen from the keyboard, waiting to be taken. */
@@ -73,6 +97,7 @@ export class Input {
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
       surface.addEventListener(type, (e) => this.up(e));
     }
+    surface.addEventListener('wheel', (e) => { if (!this.enabled) return; if (this.zone) this.squeezed *= Math.exp(-e.deltaY * 0.0012); else this.pinched *= Math.exp(e.deltaY * 0.0008); }, { passive: true });
     document.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', (e) => {
       if (e.repeat || !this.enabled) return;
@@ -83,6 +108,8 @@ export class Input {
       if (e.code === 'KeyF') this.pressCast(true);
       if (e.code === 'KeyE') this.pressBurst(true);
       if (e.code === 'KeyG') this.pressShape(true);
+      if (e.code === 'KeyC') this.pressCut();
+      if (e.code === 'KeyZ') this.pressBack();
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyQ') this.pressDodge();
       if (e.code === 'KeyR' || e.code === 'Tab') { this.pressLock(); e.preventDefault(); }
     });
@@ -98,7 +125,7 @@ export class Input {
 
   reset() {
     this.keys.clear();
-    this.stickId = this.lookId = this.pinchId = -1;
+    this.stickId = this.lookId = this.pinchId = this.grabId = this.squeezeId = -1; this.squeezed = 1; this.wound = 0; this.swipe = this.flicked = this.tapped = null; this.cut = this.back = this.mixIn = this.handTap = false; this.handAt = -1; this.dots.length = this.seen.length = 0;
     this.padMove.x = this.padMove.y = 0; this.pinched = 1; this.step = 0; this.centre = false; this.tappedAt = -1;
     this.touch.x = this.touch.y = 0;
     this.jumpHeld = this.jumpQueued = false;
@@ -109,8 +136,12 @@ export class Input {
   private down(e: PointerEvent, surface: HTMLElement) {
     if (!this.enabled) return;
     try { surface.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
-    const mouse = e.pointerType === 'mouse';
-    if (!mouse && e.clientX < innerWidth * 0.45 && this.stickId < 0) {
+    const mouse = e.pointerType === 'mouse', z = this.zone;
+    if (z && this.grabId < 0 && Math.hypot(e.clientX - z.x, e.clientY - z.y) < z.r) {
+      this.grabId = e.pointerId; this.grabAt = { x: e.clientX, y: e.clientY }; this.dots = [{ x: e.clientX, y: e.clientY, t: e.timeStamp / 1000 }]; this.twirl.start(e.clientX, e.clientY); this.rest = 0;
+    } else if (!mouse && z && this.grabId >= 0 && this.squeezeId < 0 && e.pointerId !== this.stickId && Math.hypot(e.clientX - this.grabAt.x, e.clientY - this.grabAt.y) < z.r * 3) {
+      this.squeezeId = e.pointerId; this.squeezeAt = { x: e.clientX, y: e.clientY };
+    } else if (!mouse && e.clientX < innerWidth * 0.45 && this.stickId < 0) {
       this.stickId = e.pointerId;
       this.origin = { x: e.clientX, y: e.clientY };
       this.stickEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
@@ -119,7 +150,7 @@ export class Input {
     } else if (this.lookId < 0) {
       this.lookId = e.pointerId;
       this.last = { x: e.clientX, y: e.clientY };
-      this.tap = { at: this.clock, x: e.clientX, y: e.clientY };
+      this.tap = { at: this.clock, x: e.clientX, y: e.clientY }; this.seen = [{ x: e.clientX, y: e.clientY, t: e.timeStamp / 1000 }];
     } else if (!mouse && this.pinchId < 0) {
       this.pinchId = e.pointerId;
       this.pinchAt = { x: e.clientX, y: e.clientY };
@@ -128,6 +159,7 @@ export class Input {
   }
 
   private moved(e: PointerEvent) {
+    if (e.pointerId === this.grabId || e.pointerId === this.squeezeId) { this.handle(e); return; }
     if (e.pointerId === this.stickId) {
       let dx = e.clientX - this.origin.x, dy = e.clientY - this.origin.y;
       const len = Math.hypot(dx, dy);
@@ -151,10 +183,34 @@ export class Input {
       this.lookY += e.clientY - this.last.y;
       this.last = { x: e.clientX, y: e.clientY };
       this.lookIdle = 0;
+      if (this.flight) { this.seen.push({ x: e.clientX, y: e.clientY, t: e.timeStamp / 1000 }); if (this.seen.length > 40) this.seen.shift(); }
     }
   }
 
+  /** A finger has hold of the thing in hand: it drags it, winds it up, or squeezes it with a second one. */
+  private handle(e: PointerEvent) {
+    const a = this.grabAt, b = this.squeezeAt, apart = () => Math.hypot(a.x - b.x, a.y - b.y), before = apart();
+    if (e.pointerId === this.squeezeId) { b.x = e.clientX; b.y = e.clientY; }
+    else {
+      if (Math.hypot(e.clientX - a.x, e.clientY - a.y) > 3) this.rest = 0;
+      a.x = e.clientX; a.y = e.clientY;
+      // The browser hands over several positions at once on a fast screen, and a curve needs them all.
+      const all = e.getCoalescedEvents?.() ?? [];
+      for (const p of all.length ? all : [e]) { this.dots.push({ x: p.clientX, y: p.clientY, t: p.timeStamp / 1000 }); if (this.squeezeId < 0) this.wound += this.twirl.move(p.clientX, p.clientY); }
+      if (this.dots.length > 90) this.dots.splice(0, this.dots.length - 90);
+    }
+    if (this.squeezeId >= 0 && before > 20 && apart() > 20) { this.squeezed *= apart() / before; this.rest = 0; }
+  }
+
   private up(e: PointerEvent) {
+    if (e.pointerId === this.squeezeId) { this.squeezeId = -1; this.dots.length = 0; return; }
+    if (e.pointerId === this.grabId) {
+      // Two fingers were shaping it, not throwing it.
+      const s = this.squeezeId < 0 && e.type === 'pointerup' ? readSwipe(this.dots, Math.min(innerWidth, innerHeight), e.timeStamp / 1000) : null;
+      this.grabId = this.squeezeId = -1; this.dots.length = 0;
+      if (s?.flick && this.enabled) this.swipe = s;
+      return;
+    }
     if (e.pointerId === this.stickId) {
       this.stickId = -1;
       this.setStick(0, 0);
@@ -167,7 +223,9 @@ export class Input {
         return;
       }
       this.lookId = -1;
+      if (this.flight && e.type === 'pointerup') { const s = readSwipe(this.seen, Math.min(innerWidth, innerHeight), e.timeStamp / 1000); if (s.flick && s.speed > 1.4 && Math.abs(s.y) > 0.8) this.flicked = s.y < 0 ? 'up' : 'down'; }
       const short = e.type === 'pointerup' && this.tap.at >= 0 && this.clock - this.tap.at < TAP && Math.hypot(e.clientX - this.tap.x, e.clientY - this.tap.y) < 14;
+      if (short) this.tapped = { x: e.clientX, y: e.clientY };
       if (!short) this.tappedAt = -1;
       else if (this.tappedAt >= 0 && this.clock - this.tappedAt < DOUBLE_TAP) { this.centre = true; this.tappedAt = -1; }
       else this.tappedAt = this.clock;
@@ -187,7 +245,14 @@ export class Input {
     if (down) this.jumpQueued = true;
   }
   pressCast(down: boolean) { this.castHeld = down && this.enabled; }
-  pressShape(down: boolean) { this.shapeHeld = down && this.enabled; }
+  /** A tap takes something up, and throws it. Held, it takes hold of the world. */
+  pressShape(down: boolean) {
+    if (!this.enabled) return;
+    if (down) this.handAt = this.clock;
+    else { if (this.handAt >= 0 && !this.shapeHeld) this.handTap = true; this.handAt = -1; this.shapeHeld = false; }
+  }
+  pressCut() { if (this.enabled) this.cut = true; }
+  pressBack() { if (this.enabled) this.back = true; }
   /** A tap is a burst. Held until the ring fills, it is the great power. */
   pressBurst(down: boolean) {
     if (!this.enabled) return;
@@ -204,6 +269,8 @@ export class Input {
   /** Call once per frame before reading move. */
   poll(dt: number) {
     this.lookIdle += dt; this.clock += dt; this.dodge -= dt;
+    if (this.handAt >= 0 && this.clock - this.handAt >= TAP * 0.8) { this.handAt = -1; this.shapeHeld = true; }
+    if (this.grabId >= 0) this.rest += dt;
     if (this.burstAt >= 0 && this.clock - this.burstAt >= HOLD) { this.burstAt = -1; this.burst = 'big'; }
     const k = (a: string, b: string) => (this.keys.has(a) || this.keys.has(b) ? 1 : 0);
     let x = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + this.touch.x + this.padMove.x;
@@ -235,7 +302,12 @@ export class Input {
     const grip = changed(PAD.lt);
     if (grip) this.gripAt = this.clock;
     if (grip === false) { if (this.gripAt >= 0) this.pressLock(); else this.pressShape(false); this.gripAt = -1; }
-    if (this.gripAt >= 0 && this.clock - this.gripAt > TAP) { this.gripAt = -1; this.pressShape(true); }
+    if (this.gripAt >= 0 && this.clock - this.gripAt > TAP) { this.gripAt = -1; this.shapeHeld = true; }
+    const hand = changed(PAD.up);
+    if (hand !== null) this.pressShape(hand);
+    if (changed(PAD.right)) this.cut = true;
+    if (changed(PAD.left)) this.back = true;
+    if (changed(PAD.down)) this.mixIn = true;
     if (changed(PAD.r3)) this.centre = true;
     if (changed(PAD.lb)) this.step = -1;
     if (changed(PAD.rb)) this.step = 1;
@@ -246,6 +318,21 @@ export class Input {
     }
     return out;
   }
+  takeHand() { const v = this.handTap; this.handTap = false; return v; }
+  takeCut() { const v = this.cut; this.cut = false; return v; }
+  takeBack() { const v = this.back; this.back = false; return v; }
+  /** Work the element in hand into what is held. */
+  takeMix() { const v = this.mixIn; this.mixIn = false; return v; }
+  takeSwipe() { const v = this.swipe; this.swipe = null; return v; }
+  takeFlick() { const v = this.flicked; this.flicked = null; return v; }
+  /** A short touch on the view, in pixels. */
+  takeTap() { const v = this.tapped; this.tapped = null; return v; }
+  /** Circles drawn since last asked. */
+  takeWind() { const v = this.wound; this.wound = 0; return v; }
+  /** Above 1, two fingers drew apart. */
+  takeSqueeze() { const v = this.squeezed; this.squeezed = 1; return v; }
+  /** The finger on the thing in hand, or null. still: seconds since it moved. */
+  get grab() { return this.grabId < 0 ? null : { ...this.grabAt, still: this.squeezeId < 0 ? this.rest : 0, path: this.dots as readonly Dot[] }; }
   takeStep() { const v = this.step; this.step = 0; return v; }
   takeRecentre() { const v = this.centre; this.centre = false; return v; }
   /** Above 1 moves the view further away. */

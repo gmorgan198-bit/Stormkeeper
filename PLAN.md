@@ -22,6 +22,7 @@ guardian construct, and explore a small island chain with water, wind, ice, ligh
 
 Considered and left out:
 
+- **perfect-freehand** 1.2 (MIT, no dependencies): the shape of the line a finger leaves while it has hold of something.
 - **n8ao, three-good-godrays**: more full-screen passes than a phone should carry, and the second does not accept three 0.188.
 - **three-mesh-bvh**: every ray in the game (camera, targeting) hits something Rapier already has a
   collider for, so a second acceleration structure would only cost memory.
@@ -59,6 +60,8 @@ Considered and left out:
 9. Fire and space, dodging, fairer guardians, swimming, gliding and running animation, sleeker interface
 10. Day and night with glow, Cinder Isle with its altars and third guardian, and boons
 11. Shaping the world: earth, a sea that parts, ground that is dug, melted and raised, and the open hand
+12. In the hand: take an element up, turn it into something else, break it up, aim and throw it with a finger, and black holes
+    of any size. Kept journeys. Grass, trees and rocks out of view are no longer drawn
 
 ## Performance budget (mid-range Android)
 

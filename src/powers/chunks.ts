@@ -43,6 +43,9 @@ export class Chunks {
   /** Where the glowing ones are, while they still glow. */
   *embers() { for (const c of this.list) if (c.actor && c.hot && c.age < 2.6) yield c.actor.position; }
 
+  /** Takes away the ones within r of here. Returns how many. */
+  swallow(at: Vector3, r: number) { let n = 0; this.list.forEach((c, i) => { if (c.actor && c.age > 0.4 && c.actor.position.distanceTo(at) < r) { this.drop(c, i); n++; } }); if (n) this.ice.instanceMatrix.needsUpdate = this.earth.instanceMatrix.needsUpdate = true; return n; }
+
   reset() { this.list.forEach((c, i) => this.drop(c, i)); this.ice.visible = this.earth.visible = false; }
   private drop(c: Chunk, i: number) { if (c.actor) this.physics.removeActor(c.actor); c.actor = null; this.ice.setMatrixAt(i, zero); this.earth.setMatrixAt(i, zero); }
 

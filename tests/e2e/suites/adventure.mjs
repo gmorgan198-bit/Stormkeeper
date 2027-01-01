@@ -66,7 +66,7 @@ export default async function adventure({ g, check }) {
   await g.page.reload(); await g.page.waitForFunction(() => window.game?.playing === false && !document.querySelector('.title .btn')?.disabled, null, { timeout: 120000 });
   check('progress survives closing the page', await run(() => JSON.stringify(window.game.adventure.journal)) === kept);
   await g.page.tap('.title .btn'); await g.manual(); await g.step(0.3);
-  await g.page.tap('.gear'); await g.page.locator('.tab', { hasText: 'Settings' }).click();
-  await g.page.locator('.btn.quiet').click(); const asked = await text('.btn.quiet'); await g.page.locator('.btn.quiet').click(); await g.step(0.2);
-  check('starting over asks first, then clears everything', asked.includes('Erase') && await run(() => window.game.adventure.journal.chests.size === 0 && window.game.adventure.journal.shards.size < 2));
+  await g.page.tap('.gear'); await g.page.locator('.tab', { hasText: 'Saves' }).click();
+  const again = '.save.end .btn'; await g.page.locator(again).click(); const asked = await text(again); await g.page.locator(again).click(); await g.step(0.2);
+  check('starting over asks first, then clears everything', asked.includes('Begin again') && await run(() => window.game.adventure.journal.chests.size === 0 && window.game.adventure.journal.shards.size < 2));
 }

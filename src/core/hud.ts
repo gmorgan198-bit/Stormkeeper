@@ -1,12 +1,16 @@
+import getStroke from 'perfect-freehand';
 import { Vector3, type PerspectiveCamera } from 'three';
 import type { Boon } from '../game/boons';
 import type { Foe } from '../game/foes';
+import type { Slot } from '../game/saves';
+import { canSplit, offers, title, type Matter } from '../powers/matter';
 import { MOVES } from '../powers/powers';
 import type { Input, PowerId } from './input';
 import { POWER_IDS } from './input';
 import { MAP_PLACES, drawMap, mapSpot } from './map';
 import { clamp } from './math';
 import type { Settings } from './settings';
+import type { Dot } from './swipe';
 import { buzz } from './touch';
 
 const el = (tag: string, cls: string, parent: HTMLElement, text = '') => {
@@ -17,7 +21,7 @@ const el = (tag: string, cls: string, parent: HTMLElement, text = '') => {
   return n;
 };
 
-const ICONS: Record<PowerId | 'burst' | 'shape' | 'jump' | 'dodge' | 'lock' | 'menu' | 'map' | 'body', string> = {
+const ICONS: Record<PowerId | 'burst' | 'split' | 'join' | 'throw' | 'back' | 'shape' | 'jump' | 'dodge' | 'lock' | 'menu' | 'map' | 'body', string> = {
   surge: '<path d="M12 3c3.6 4.6 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.4-6.4 6-11z"/><path d="M9 14.5a3 3 0 0 0 3 3"/>',
   gale: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7a2.5 2.5 0 1 1-2.5 2.5"/>',
   frost: '<path d="M12 2v20M3.5 7l17 10M20.5 7l-17 10M12 6l-2.5-2M12 6l2.5-2M12 18l-2.5 2M12 18l2.5 2"/>',
@@ -30,6 +34,10 @@ const ICONS: Record<PowerId | 'burst' | 'shape' | 'jump' | 'dodge' | 'lock' | 'm
   burst: '<path d="M12 2v5M12 17v5M2 12h5M17 12h5M5 5l3.4 3.4M15.6 15.6 19 19M19 5l-3.4 3.4M8.4 15.6 5 19"/><circle cx="12" cy="12" r="2"/>',
   jump: '<path d="M5 13l7-7 7 7M5 20l7-7 7 7"/>',
   lock: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="12" r="2.5"/>',
+  split: '<path d="M12 2.5 9 9l-6.500 1 4.500 4-1 7 6-3.500M14 3.500l1.500 5 6 1.500-4.500 4.500 1 6-4.500-2.500M12 9v6"/>',
+  join: '<path d="M4 4l5.500 5.500M9.500 5v4.500H5M20 20l-5.500-5.500M14.500 19v-4.500H19M20 4l-5.500 5.500M14.500 5v4.500H19M4 20l5.500-5.500M9.500 19v-4.500H5"/>',
+  throw: '<path d="M4 19c1.500-8 6-12 14.500-12.500M14 2.500l5 4-4 5"/><circle cx="4.500" cy="19.500" r="2"/>',
+  back: '<path d="M9 5 4 10l5 5M4.500 10H14a5.500 5.500 0 0 1 0 11h-3"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   body: '<path d="M12 2.5l2.4 6.6 7 .3-5.5 4.300 1.9 6.8L12 16.6l-5.8 3.9 1.9-6.8L2.6 9.4l7-.3z"/>',
   map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/>',
@@ -44,6 +52,10 @@ export interface HudHandlers {
   start(): void;
   pause(open: boolean): void;
   startOver(): void;
+  saves(): { slot: Slot; line: string; when: string }[];
+  save(slot: Slot): boolean;
+  load(slot: Slot): boolean;
+  forget(slot: Slot): void;
   settings(s: Settings): void;
   view(): MapView;
   travel(id: string): boolean;
@@ -114,6 +126,11 @@ export class Hud {
     el('h1', '', title, 'Stormkeeper');
     el('p', '', title, 'Seven elements. Four islands. Something stirring on each of them.');
     this.play = this.button(title, 'Loading', 'primary', () => on.start()); this.play.disabled = true;
+    e.playNote = el('p', 'since', title); e.playNote.hidden = true;
+    const more = (e.more = el('div', 'more', title)); more.hidden = true;
+    this.twice(this.button(more, 'New journey', 'quiet', () => {}), 'Begin again?', () => on.startOver());
+    this.button(more, 'Load', 'quiet', () => { title.classList.add('loading'); this.journeys(e.shelf!, true); });
+    e.shelf = el('div', 'shelf', title);
     this.applySettings();
   }
 
@@ -133,6 +150,11 @@ export class Hud {
     press(make('jump', 'Jump. Hold to glide', 'jump'), (d) => this.input.pressJump(d));
     press(make('dodge', 'Dodge', 'dodge'), (d) => { if (d) this.input.pressDodge(); });
     make('lock', 'Lock on', 'lock').addEventListener('pointerdown', (ev) => { ev.preventDefault(); this.input.pressLock(); });
+
+    // What is in hand: its name, the changes worth making, and a mark round it on the glass.
+    e.orbit = el('div', 'orbit', root); e.orbit.hidden = true; e.orbitText = el('span', '', e.orbit);
+    e.stroke = el('div', 'stroke', root); e.stroke.innerHTML = '<svg><path/></svg>'; e.strokePath = e.stroke.querySelector('path') as unknown as HTMLElement;
+    const forge = (e.forge = el('div', 'forge', root)); forge.hidden = true; e.forgeName = el('b', 'name', forge); e.forgeName.setAttribute('role', 'status'); e.chips = el('div', 'chips', forge);
 
     // The wheel: press, slide and let go, or tap it open and tap a petal.
     const pick = make('pick', 'Choose an element', 'surge'), wheel = (e.wheel = el('div', 'wheel', pad));
@@ -159,7 +181,7 @@ export class Hud {
     const e = this.e, { settings, on } = this, sheet = (e.menu = el('div', 'sheet', root)), box = el('div', 'box', sheet);
     sheet.hidden = true;
     const head = el('div', 'head', box), tabs = el('div', 'tabs', head), pages: Record<string, HTMLElement> = {};
-    for (const [id, text] of [['map', 'Map'], ['moves', 'Powers'], ['boons', 'Boons'], ['options', 'Settings']] as const) {
+    for (const [id, text] of [['map', 'Map'], ['moves', 'Powers'], ['boons', 'Boons'], ['journeys', 'Saves'], ['options', 'Settings']] as const) {
       const t = (e[`tab-${id}`] = el('button', 'tab', tabs, text)); pages[id] = e[`page-${id}`] = el('div', `page ${id}`, box);
       t.addEventListener('click', () => this.turn(id));
     }
@@ -177,6 +199,9 @@ export class Hud {
       el('p', '', card, m.how);
       for (const [k, v] of [['Hold', m.hold], ['Burst', m.tap], ['Hold burst', m.big], ['Jump in the air', m.jump], ['Open hand', m.shape]] as const) { el('dt', '', list, k); el('dd', '', list, v); }
     }
+    const craft = el('section', 'move craft', pages.moves!); el('h3', '', craft, 'In the hand').insertAdjacentHTML('afterbegin', svg('throw'));
+    const ways = el('dl', '', craft);
+    for (const [k, v] of [['Tap the hand', 'Take up the element you hold'], ['Flick it', 'Throw. Faster goes further, and a bent flick bends'], ['Draw circles on it', 'Wind it up for a harder throw'], ['Keep a finger on it', 'It grows. Two fingers size it'], ['Tap an element', 'Work it in: burn it, freeze it, charge it'], ['Shatter', 'Break it into forty'], ['Tap a foe', 'Aim at them'], ['While it flies', 'Look to steer. Flick up to hurry it, down to call it back, tap to burst it']] as const) { el('dt', '', ways, k); el('dd', '', ways, v); }
     el('p', 'note', pages.moves!, 'Dodge just as a blow lands and time slows for you. Hurt a guardian enough and it staggers. Soak a foe and lightning bites deeper. Freeze it solid and a burst will shatter it. Wind sends orbs back. Whirlwinds carry water, frost and fire.');
 
     this.toggle(pages.options!, 'Low quality', () => settings.quality === 'low', (v) => { settings.quality = v ? 'low' : 'high'; });
@@ -194,12 +219,67 @@ export class Hud {
       if (document.fullscreenElement) void document.exitFullscreen();
       else document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
     });
-    const again = (e.again = this.button(pages.options!, 'Start over', 'quiet', () => {
-      if (!again.classList.contains('sure')) { again.classList.add('sure'); again.textContent = 'Erase everything found?'; return; }
-      this.closeMenu(); on.startOver();
-    }));
   }
-  private turn(id: string) { for (const t of ['map', 'moves', 'boons', 'options']) { this.e[`tab-${t}`]!.classList.toggle('on', t === id); this.e[`page-${t}`]!.hidden = t !== id; } const a = this.e.again!; a.classList.remove('sure'); a.textContent = 'Start over'; }
+  private turn(id: string) { if (id === 'journeys') this.journeys(this.e['page-journeys']!, false); for (const t of ['map', 'moves', 'boons', 'journeys', 'options']) { this.e[`tab-${t}`]!.classList.toggle('on', t === id); this.e[`page-${t}`]!.hidden = t !== id; } }
+
+  /** A button that asks once more before it does something that matters. */
+  private twice(b: HTMLButtonElement, ask: string, go: () => void) {
+    const text = b.textContent!; let timer = 0;
+    const calm = () => { b.classList.remove('sure'); b.textContent = text; };
+    b.addEventListener('click', () => { clearTimeout(timer); if (b.classList.contains('sure')) { calm(); go(); return; } b.classList.add('sure'); b.textContent = ask; timer = window.setTimeout(calm, 4000); });
+    return b;
+  }
+  /** Every kept journey, with what can be done to it. */
+  private journeys(page: HTMLElement, atTitle: boolean) {
+    const { on } = this, again = () => this.journeys(page, atTitle), names: Record<Slot, string> = { auto: 'This journey', one: 'Slot 1', two: 'Slot 2', three: 'Slot 3', before: 'The one before' };
+    page.replaceChildren();
+    if (!atTitle) el('p', 'note', page, 'Your journey is written down as you play, on this phone only. Keep a copy in a slot to come back to this moment.');
+    for (const { slot, line, when } of on.saves()) {
+      const own = slot === 'one' || slot === 'two' || slot === 'three';
+      if (!line && (!own || atTitle)) continue;
+      const row = el('div', `save${line ? '' : ' empty'}`, page), words = el('p', '', row), keys = el('div', 'keys', row);
+      el('b', '', words, names[slot]); el('span', '', words, line || 'Empty'); if (when) el('em', '', words, when);
+      const save = () => { if (on.save(slot)) { buzz(15); again(); } else el('p', 'note', page, 'There is nothing to keep yet, or this browser will not store it.'); };
+      if (own && !atTitle) { const b = this.button(keys, line ? 'Replace' : 'Save here', line ? '' : 'primary', line ? () => {} : save); if (line) this.twice(b, 'Sure?', save); }
+      if (line && (slot !== 'auto' || atTitle)) this.button(keys, 'Load', own || atTitle ? 'primary' : '', () => { if (on.load(slot) && !atTitle) this.closeMenu(); });
+      if (line && own && !atTitle) this.twice(this.button(keys, 'Delete', 'quiet', () => {}), 'Sure?', () => { on.forget(slot); again(); });
+    }
+    if (atTitle) this.button(page, 'Back', 'quiet', () => this.e.title!.classList.remove('loading'));
+    else {
+      const end = el('div', 'save end', page), words = el('p', '', end); el('b', '', words, 'Restart from the beginning'); el('span', '', words, 'Everything found is put back. This journey stays here as “The one before”.');
+      this.twice(this.button(el('div', 'keys', end), 'Restart', 'quiet', () => {}), 'Begin again?', () => { this.closeMenu(); on.startOver(); });
+    }
+  }
+
+  /** What is held or in the air, and where it is on the glass. path: the finger on it. */
+  forge(m: Matter | null, state: 'none' | 'held' | 'flying' | 'back', spin: number, zone: { x: number; y: number; r: number } | null, path: readonly Dot[] | null) {
+    const e = this.e, held = state === 'held' || state === 'back', up = !!m && state !== 'none';
+    this.when('forge', up ? `${state} ${JSON.stringify({ ...m, size: Math.round(m!.size * 4) })}` : '', () => {
+      e.forge!.hidden = !up; this.root.classList.toggle('holding', held); this.root.classList.toggle('aloft', state === 'flying');
+      e.shape!.querySelector('svg')!.outerHTML = svg(held ? 'throw' : state === 'flying' ? 'throw' : 'shape'); e.shape!.setAttribute('aria-label', held ? 'Throw. Hold to make it bigger' : 'Tap to take it up. Hold to take hold of the world');
+      if (!m || !up) return;
+      e.forgeName!.textContent = title(m); e.chips!.replaceChildren();
+      const chip = (icon: keyof typeof ICONS, cls: string, word: string, go: () => void) => { const b = el('button', `chip ${cls}`, e.chips!); b.innerHTML = `${svg(icon)}<span>${word}</span>`; b.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); buzz(8); go(); }); };
+      if (held) { if (canSplit(m)) chip(m.split ? 'join' : 'split', 'split', m.split ? 'Gather' : 'Shatter', () => this.input.pressCut()); for (const id of offers(m)) chip(id, id, verb(m, id), () => this.input.choose(id)); }
+      else { if (!m.split) chip('split', 'split', m.base === 'void' ? 'Open' : 'Burst', () => this.input.pressCut()); chip('back', 'back', 'Call back', () => this.input.pressBack()); }
+    });
+    const o = e.orbit!; o.hidden = !zone;
+    if (zone) {
+      o.style.transform = `translate(${Math.round(zone.x)}px, ${Math.round(zone.y)}px)`;
+      this.when('orbit', `${Math.round(zone.r)} ${spin.toFixed(2)} ${!!path}`, () => { o.style.setProperty('--r', `${Math.round(zone.r * 0.86)}px`); o.style.setProperty('--spin', spin.toFixed(2)); o.classList.toggle('gripped', !!path); });
+      if (path) this.flicks = Math.min(this.flicks, 1);
+      this.when('flicks', this.flicks > 0 ? (spin > 0.95 ? 2 : 1) : 0, () => { e.orbitText!.textContent = this.flicks > 0 ? 'Flick it to throw' : ''; });
+    }
+    if (state === 'flying' && this.was.was !== state) this.flicks--;
+    this.was.was = state;
+    // The line a finger leaves, thick where it was slow and thin where it was quick.
+    const drawn = path ? path.slice(-26) : [];
+    if (drawn.length > 2) { this.fading = 1; e.strokePath!.setAttribute('d', outline(getStroke(drawn.map((d) => [d.x, d.y]), { size: 20, thinning: 0.55, smoothing: 0.6, streamline: 0.35, start: { taper: 90 } }))); e.stroke!.style.opacity = '0.75'; }
+    else if (this.fading > 0) { this.fading = Math.max(0, this.fading - 0.07); e.stroke!.style.opacity = `${0.75 * this.fading}`; if (!this.fading) e.strokePath!.setAttribute('d', ''); }
+  }
+  private fading = 0;
+  /** Throws left before the hint goes away. */
+  private flicks = 2;
 
   /** What you may choose now, and what you already carry. */
   private gifts(v: MapView) {
@@ -260,7 +340,12 @@ export class Hud {
   get menuOpen() { return !this.e.menu!.hidden; }
   closeMenu() { this.e.menu!.hidden = true; this.on.pause(false); }
 
-  ready() { this.play.textContent = 'Play'; this.play.disabled = false; }
+  ready() {
+    const last = this.on.saves(), auto = last.find((s) => s.slot === 'auto')!, e = this.e;
+    this.play.textContent = auto.line ? 'Continue' : 'Play'; this.play.disabled = false;
+    e.playNote!.hidden = !auto.line; e.playNote!.textContent = `${auto.line}. ${auto.when}.`;
+    e.more!.hidden = !last.some((s) => s.line); (e.more!.firstElementChild as HTMLElement).hidden = !auto.line;
+  }
   hideTitle() { this.e.title!.hidden = true; this.root.classList.add('playing'); }
   fps(text: string) { this.e.fps!.textContent = text; }
 
@@ -368,9 +453,25 @@ export class Hud {
     this.toast('Hold the big button to pour water. Slide on it to aim.', 5);
     this.toast('Tap the star for a quick burst. Hold it for a great power.', 5);
     this.toast('Hold the open hand to take hold of the world. Look about to steer it, then let go.', 6);
+    this.toast('Tap the open hand to pick something up. Flick it to throw: faster goes further.', 6);
     this.toast('Press the small drop and slide to change element. Tap it to swap back.', 5);
     this.toast('Double tap the view to look ahead. Pinch to zoom.', 5);
     this.toast('The double arrow dodges. Nothing can touch you in the middle of one.', 5);
   }
 }
 const view = new Vector3(), top = new Vector3();
+/** One short word for working an element into something. */
+function verb(m: Matter, id: PowerId) {
+  if (m.base === 'void') return id === 'star' ? 'Grow' : id === 'ember' ? 'Ignite' : id === 'bolt' ? 'Charge' : 'Feed';
+  switch (id) {
+    case 'ember': return m.base === 'ice' ? 'Melt' : m.base === 'rock' ? (m.heat === 1 ? 'Melt' : m.heat ? 'Grow' : 'Ignite') : m.base === 'fire' ? 'Grow' : m.base === 'water' ? 'Boil' : 'Ignite';
+    case 'frost': return m.base === 'ice' ? 'Grow' : m.base === 'fire' ? 'Chill' : 'Freeze';
+    case 'surge': return m.base === 'rock' && m.heat ? 'Quench' : m.base === 'rock' ? 'Soak' : 'Water';
+    case 'bolt': return m.base === 'spark' ? 'Grow' : 'Charge';
+    case 'gale': return 'Wind';
+    case 'star': return 'Lighten';
+    case 'stone': return 'To rock';
+  }
+}
+/** An outline as an SVG path, rounded through the middle of each pair of points. */
+const outline = (p: number[][]) => (p.length < 3 ? '' : `M${p.map(([x, y], i) => { const [a, b] = p[(i + 1) % p.length]!; return `${i ? '' : `${x!.toFixed(1)},${y!.toFixed(1)} Q`}${x!.toFixed(1)},${y!.toFixed(1)} ${((x! + a!) / 2).toFixed(1)},${((y! + b!) / 2).toFixed(1)}`; }).join(' ')}Z`);

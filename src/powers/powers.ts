@@ -15,6 +15,7 @@ import { WaveField, type Surge } from '../world/waves';
 import type { BoonId } from '../game/boons';
 import { Breakers, GATHER } from './breaker';
 import { Chunks } from './chunks';
+import { Conjure } from './conjure';
 import { CREEP, Ice, SHEET_AHEAD } from './ice';
 import { CHARGE, Lightning, STRIKE } from './lightning';
 import { Flow, type FlowKind } from './flow';
@@ -115,6 +116,12 @@ export class Powers {
   ice: Ice; whirlwinds: Whirlwinds; lightning: Lightning; breakers: Breakers;
   phoenix: Phoenix; hole: Singularity; private stars: Stars;
   rock: Stone; shaping: Shaping;
+  /** What has been taken up into the hand, and the black hole that it may be. */
+  conjure: Conjure; maw: Singularity;
+  private spare() { return !this.hole.live ? this.hole : !this.maw.live ? this.maw : this.hole.settled ? this.hole : this.maw; }
+  /** Trees and the like near a black hole: pulled up, or swallowed. */
+  onPluck: (x: number, z: number, r: number) => void = () => {};
+  onGulp: (at: Vector3, r: number) => number = () => 0;
   private nextId = 1;
   private sweeps: Wave[] = [];
   private casts: Cast[] = [];
@@ -131,7 +138,7 @@ export class Powers {
     this.breakers = new Breakers(scene, world);
     this.flows = { surge: new Flow(scene, world, 'surge'), gale: new Flow(scene, world, 'gale'), frost: new Flow(scene, world, 'frost'), ember: new Flow(scene, world, 'ember'), star: new Flow(scene, world, 'star') };
     this.ripples = new Ripples(scene, world);
-    this.phoenix = new Phoenix(scene, world); this.hole = new Singularity(scene, world); this.stars = new Stars(scene, w.particles);
+    this.phoenix = new Phoenix(scene, world); this.hole = new Singularity(scene, world); this.maw = new Singularity(scene, world); this.stars = new Stars(scene, w.particles);
     this.kindle();
     this.rock = new Stone(scene, world, looks.grain);
     this.rock.onStrike = (at, dir) => {
@@ -147,6 +154,14 @@ export class Powers {
       push: (at, radius, out, upward) => this.push(at, radius, out, upward), after: (t, run) => this.later.push({ at: physics.time + t, run }),
       flare: (at, power, color) => { if (power > this.flare) { this.flare = power; this.flareAt.copy(at); this.flareColor = color; } }, locked: () => this.locked, id: () => this.nextId++,
     });
+    this.conjure = new Conjure({
+      scene, world, player, camera: w.camera, ice: this.ice, lightning: this.lightning, ripples: this.ripples, whirlwinds: this.whirlwinds, hole: () => this.spare(),
+      emit: (kind, at, radius, dir, damage, weight, id) => { this.emit(kind, at, radius, dir, damage, -1, false, id ?? this.nextId++, weight); },
+      push: (at, radius, out, upward) => this.push(at, radius, out, upward), dent: (at, r, depth, heat, clods) => this.dent(at, r, depth, heat, clods), scorch: (x, z, r, heat) => this.scorch(x, z, r, heat), blaze: (at, n, force) => this.blaze(at, n, force),
+      flare: (at, power, color) => { if (power > this.flare) { this.flare = power; this.flareAt.copy(at); this.flareColor = color; } },
+      marks: () => this.marks(), locked: () => this.locked, solid: (p, dir, far) => physics.ray(p, dir, far, 'solid') !== null, id: () => this.nextId++,
+    }, looks.grain);
+    this.conjure.grip = { get: () => this.shaping.grip, spend: (n) => { this.shaping.grip = Math.max(0, this.shaping.grip - n); } };
     this.lightning.conductors = () => this.targets();
     this.whirlwinds.onPulse.push((t) => {
       // A fresh id every second and a half, so a whirlwind that lingers does more.
@@ -175,7 +190,7 @@ export class Powers {
       const floor = Math.max(terrainHeight(at.x, at.z), this.w.waves.sample(at.x, at.z).y);
       this.emit('ember', at.clone(), 4, dir, 38, -1, false, this.flight);
       if (at.y - floor < 4) this.scorch(at.x, at.z, 2.2, 0.9);
-      if (hole.live && hole.at.distanceTo(at) < 5) { hole.hot = 1; }
+      for (const h of [hole, this.maw]) if (h.live && h.at.distanceTo(at) < 5) h.hot = 1;
       for (const t of this.whirlwinds.live()) if (Math.hypot(t.at.x - at.x, t.at.z - at.z) < 5) { t.want.hot = 1; t.want.cold = 0; }
     };
     phoenix.onBurst = (at, dir) => {
@@ -183,17 +198,30 @@ export class Powers {
       this.blaze(at, 60, 7); this.dent(at, 3.3, 2, 1, 6); this.flare = 2.4; this.flareAt.copy(at); this.flareColor = 0xff8a3a;
       this.onBoom(at, false);
     };
-    hole.onPulse = (at) => { this.emit('star', at.clone(), 5.5, UP, 9); if (living.fireAt(at.x, at.z) > 0.2) hole.hot = 1; };
-    hole.onBurst = (at, hot) => {
-      const k = hot ? 1.4 : 1;
-      if (hot) this.mix('Supernova', at);
-      this.emit('star', at, 7.5 * k, UP, 85 * k); if (hot) { this.emit('ember', at, 9, UP, 30); this.scorch(at.x, at.z, 6, 1); this.blaze(at, 60, 10); }
-      this.push(at, HOLE_REACH * k, 15, 8); camera.shake = Math.max(camera.shake, 0.9); this.flare = 3.4; this.flareAt.copy(at); this.flareColor = hot ? 0xffa050 : 0xa070ff;
-      this.ripples.fire(at.clone().setY(at.y - 1.2), 9 * k, false); this.dent(at, 4.4 * k, 3.1, hot ? 1 : 0, 7);
-      particles.emit({ at, count: 110, scatter: 15 * k, life: 1.1, size: 0.26, look: 'spark', color: hot ? [1, 0.75, 0.4] : [0.8, 0.66, 1], alpha: 1, glow: 1 });
-      particles.emit({ at, count: 30, spread: 0.6, scatter: 7, life: 0.9, size: 1.7, grow: 1.2, color: hot ? [1, 0.4, 0.1] : [0.42, 0.16, 0.95], alpha: 0.6, glow: 1 });
-      this.onBoom(at, true);
-    };
+    for (const h of [hole, this.maw]) {
+      h.onPulse = (at, size) => { this.emit('star', at.clone(), 5.5 * size ** 0.8, UP, 9 * size ** 0.7); if (living.fireAt(at.x, at.z) > 0.2) h.hot = 1; };
+      h.onFeast = (at, r) => this.chunks.swallow(at, r) + this.onGulp(at, r + 0.8);
+      h.onGnaw = (at, size) => {
+        // Earth and sea rise to meet it, and the trees round about lose their hold.
+        const a = Math.random() * 6.28, d = Math.random() * 3.4 * size, x = at.x + Math.cos(a) * d, z = at.z + Math.sin(a) * d, land = terrainHeight(x, z), sea = this.seaAt(x, z);
+        if (at.y - Math.max(land, sea ?? -99) > 7 * size) return;
+        this.onPluck(at.x, at.z, 4.5 * size);
+        if (sea !== null) { this.w.waves.swell.kick(at.x, at.z, 2.6 * size, 5 + 2.5 * size); particles.emit({ at: v.set(x, sea + 0.2, z), count: 14, spread: 1.2, velocity: v2.set(at.x - x, at.y - sea, at.z - z).multiplyScalar(1.5), scatter: 1.5, life: 0.7, size: 0.2, look: 'drop', color: [0.84, 0.98, 1], alpha: 1 }); return; }
+        this.w.earth.crater(x, z, 1.1 + 0.9 * size, 0.28 + 0.2 * size);
+        for (let i = 0; i < 2; i++) this.chunks.toss('earth', v.set(x, land + 0.7, z), v2.set((at.x - x) * 0.8, 9 + 2 * size, (at.z - z) * 0.8), 0.3 + Math.random() * 0.25 * size);
+        particles.emit({ at: v.set(x, land + 0.3, z), count: 10, spread: 1.4, velocity: v2.set(at.x - x, at.y - land, at.z - z).multiplyScalar(1.4), scatter: 1.4, life: 0.75, size: 0.17, look: 'dot', color: [0.42, 0.31, 0.2], alpha: 1 });
+      };
+      h.onBurst = (at, hot, size) => {
+        const k = (hot ? 1.4 : 1) * size ** 0.8;
+        if (hot) this.mix('Supernova', at);
+        this.emit('star', at, 7.5 * k, UP, 85 * k); if (hot) { this.emit('ember', at, 9 * size ** 0.8, UP, 30); this.scorch(at.x, at.z, 6, 1); this.blaze(at, 60, 10); }
+        this.push(at, HOLE_REACH * k, 15, 8); camera.shake = Math.max(camera.shake, Math.min(1.2, 0.9 * k)); this.flare = 3.4; this.flareAt.copy(at); this.flareColor = hot ? 0xffa050 : 0xa070ff;
+        this.ripples.fire(at.clone().setY(at.y - 1.2), 9 * k, false); this.dent(at, Math.min(8, 4.4 * k), Math.min(4.6, 3.1 * k), hot ? 1 : 0, 7);
+        particles.emit({ at, count: Math.round(110 * Math.min(1.5, k)), scatter: 15 * k, life: 1.1, size: 0.26, look: 'spark', color: hot ? [1, 0.75, 0.4] : [0.8, 0.66, 1], alpha: 1, glow: 1 });
+        particles.emit({ at, count: 30, spread: 0.6, scatter: 7 * k, life: 0.9, size: 1.7 * k, grow: 1.2, color: hot ? [1, 0.4, 0.1] : [0.42, 0.16, 0.95], alpha: 0.6, glow: 1 });
+        this.onBoom(at, true);
+      };
+    }
     stars.onHit = (at) => { this.emit('star', at, 1.5, UP, 13, -1, false, undefined, 'burst'); if (at.y - terrainHeight(at.x, at.z) < 1) this.dent(at, 1.25, 0.45, 0.35); };
   }
   onBoom: (at: Vector3, star: boolean) => void = () => {};
@@ -261,13 +289,15 @@ export class Powers {
     this.ripples.reset(); this.held = false; this.streaming = null;
     this.sweeps.length = this.casts.length = this.later.length = 0;
     this.told.clear(); this.chunks.reset();
-    this.phoenix.reset(); this.hole.reset(); this.stars.reset(); this.flare = 0;
+    this.phoenix.reset(); this.hole.reset(); this.maw.reset(); this.conjure.reset(); this.stars.reset(); this.flare = 0;
     this.ice.reset(); this.whirlwinds.reset(); this.lightning.reset(); this.breakers.reset();
   }
 
   hold(on: boolean) { this.held = on; }
   /** The open hand is held out. */
   shape(on: boolean) { this.grasp = on; }
+  /** How far the view was turned this frame, in radians: right, and up. */
+  readonly steer = { x: 0, y: 0 };
 
   /** Where the element should go: at whatever is locked, else at whatever is roughly ahead, else where you look. */
   private seek(reach: number): Mark | null {
@@ -304,7 +334,7 @@ export class Powers {
       }
       if (this.aim.dot(v) < 0.2) this.aim.copy(v); else this.aim.lerp(v, 1 - Math.exp(-16 * dt)).normalize();
       player.aim = Math.atan2(this.aim.x, this.aim.z); this.pitch = Math.asin(clamp(this.aim.y, -1, 1));
-    } else if (!want && !this.casts.length && !this.shaping.active) player.aim = null;
+    } else if (!want && !this.casts.length && !this.shaping.active && !this.conjure.turning) player.aim = null;
     const turned = Math.abs(angleDelta(player.facing, Math.atan2(this.aim.x, this.aim.z))) < 1.1;
     const list = on || this.flows[id as FlowKind]?.live ? [...this.marks()] : [];
     const blocked = (p: Vector3, r: number) => { for (const m of list) if (m.position.distanceTo(p) < m.radius + r * 0.6) return true; return false; };
@@ -341,7 +371,7 @@ export class Powers {
     if (id === 'surge' && flow.struck) { living.soak(flow.tip.x, flow.tip.z, 1.8, 0.3); this.splash(flow.tip); }
     if (id === 'ember') {
       if (flow.struck) this.scorch(flow.tip.x, flow.tip.z, 1.5, 0.3);
-      flow.along((p) => { if (p.y - Math.max(terrainHeight(p.x, p.z), 0) < 1.8) living.melt(p.x, p.z, 1.6, 0.16); if (this.hole.live && this.hole.at.distanceTo(p) < 4.5) this.hole.hot = 1; for (const t of this.whirlwinds.live()) if (Math.hypot(t.at.x - p.x, t.at.z - p.z) < 4) { t.want.hot = 1; t.want.cold = 0; } });
+      flow.along((p) => { if (p.y - Math.max(terrainHeight(p.x, p.z), 0) < 1.8) living.melt(p.x, p.z, 1.6, 0.16); for (const h of [this.hole, this.maw]) if (h.live && h.at.distanceTo(p) < 4.5) h.hot = 1; for (const t of this.whirlwinds.live()) if (Math.hypot(t.at.x - p.x, t.at.z - p.z) < 4) { t.want.hot = 1; t.want.cold = 0; } });
       particles.emit({ at: flow.tip, count: 3, spread: 0.5, velocity: v.copy(dir).multiplyScalar(3).setY(3), scatter: 2.5, gravity: 5, life: 0.8, size: 0.13, look: 'spark', color: [1, 0.7, 0.3], alpha: 1, glow: 1 });
       this.flare = Math.max(this.flare, 0.5); this.flareAt.copy(flow.tip).lerp(hand, 0.5); this.flareColor = 0xff8a3a;
     }
@@ -546,7 +576,7 @@ export class Powers {
       id: 'star', age: 0, dir, until: 1.25,
       stages: [[0.75, () => {
         const mark = this.seek(20), o = player.position, d = mark ? clamp(mark.position.distanceTo(o) - 1.5, 5, 18) : 12, to = mark ? v.copy(mark.position).sub(o).setY(0).normalize() : dir, x = o.x + to.x * d, z = o.z + to.z * d;
-        this.hole.open(creature.hand.clone(), new Vector3(x, Math.max(terrainHeight(x, z), this.w.waves.sample(x, z).y) + 2.7, z));
+        this.spare().open(creature.hand.clone(), new Vector3(x, Math.max(terrainHeight(x, z), this.w.waves.sample(x, z).y) + 2.7, z));
         player.impulse.addScaledVector(dir, -3);
       }]],
       each: (age) => {
@@ -701,11 +731,12 @@ export class Powers {
   /** Moves everything visible. Call once bodies are in their drawn places. */
   draw(dt: number) {
     const { player, creature } = this.w;
-    this.shaping.update(dt, this.grasp, this.current, !this.casts.length && player.rolling <= 0);
+    this.shaping.update(dt, this.grasp, this.current, !this.casts.length && player.rolling <= 0 && this.conjure.state === 'none');
+    this.conjure.update(dt, this.steer);
     this.pour(dt); this.ripples.update(dt);
     this.rock.update(dt, (p, r) => { for (const m of this.marks()) if (m.position.distanceTo(p) < m.radius + r) return true; return r > 1 && this.solid(p, r); });
     for (const p of this.chunks.embers()) if (Math.random() < 0.6) this.w.particles.emit({ at: p, count: 1, scatter: 0.4, life: 0.5, size: 0.6, grow: 0.4, look: 'flame', color: [1, 0.45, 0.1], alpha: 0.85, glow: 0.8 });
-    this.phoenix.update(dt, player.position); this.hole.update(dt, this.w.camera.camera); this.stars.update(dt, player.position, () => this.seek(24));
+    this.phoenix.update(dt, player.position); this.hole.update(dt, this.w.camera.camera); this.maw.update(dt, this.w.camera.camera); this.stars.update(dt, player.position, () => this.seek(24));
     this.ice.update(); this.whirlwinds.update(dt); this.breakers.update(dt, player.position);
     this.lightning.update(dt, creature.chest.clone());
     this.light.position.copy(this.lightAt).setY(this.lightAt.y + 3.5);

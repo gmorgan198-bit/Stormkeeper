@@ -12,9 +12,9 @@ import { WALKABLE } from '../world/living';
 import { env } from '../world/sky';
 import { Finds } from './finds';
 import { Foes, type Foe } from './foes';
+import { Saves, type Save } from './saves';
 import { ALTAR_NAME, CAMPS, CHESTS, CHEST_SHARDS, Journal, type Goal } from './journal';
 
-const KEY = 'stormkeeper.save';
 /** Clear ground to stand on in each place. */
 const ARRIVE: Record<string, [number, number]> = { court: [3.5, 40], ring: [-39, 18.5], hollow: [-25, 45.5], sky: [-12, -37.5], falls: [18, -19], pines: [34, -57], bridge: [50, 24], head: [54, 41], cove: [-62, -18], tide: [123, -52], storm: [-108, 68], cinder: [CINDER_BEACH.x + 4, CINDER_BEACH.z + 3], kiln: [KILN.x + TOWARDS.x * 7, KILN.z + TOWARDS.z * 7] };
 const HURT_PAUSE = 1.1, PEACE = 6;
@@ -43,9 +43,8 @@ export class Adventure {
   private seals: { mark: Mark; kind: PowerId; id: string }[];
 
   constructor(private g: Game, grain: Texture) {
-    let raw: unknown = null;
-    try { raw = JSON.parse(localStorage.getItem(KEY) ?? 'null'); } catch { /* storage blocked or damaged */ }
-    this.journal = Journal.from(raw); this.health = this.journal.maxHealth; this.goal = this.journal.goal(g.player.position);
+    this.opened = this.saves.read('auto');
+    this.journal = Journal.from(this.opened?.journal); this.health = this.journal.maxHealth; this.goal = this.journal.goal(g.player.position);
     this.foes = new Foes(g.scene, g.waves, g.particles, g.fx, g.player);
     this.finds = new Finds(g.scene, g.physics, g.waves, g.particles, grain);
     const { powers, hud, landmarks: l } = g, spot = (id: string) => this.finds.boxes.find((b) => b.chest.id === id)!.at;
@@ -60,7 +59,7 @@ export class Adventure {
     powers.onHit.push((h) => this.hit(h));
 
     const { foes, finds } = this;
-    foes.wind = (p, out) => { let best = 0; for (const t of powers.whirlwinds.live()) { const k = powers.whirlwinds.flow(t, p, air); if (k > best) { best = k; out.copy(air); } } const pull = powers.hole.flow(p, air); if (pull > best) { best = pull; out.copy(air); } const held = powers.shaping.flow(p, air); if (held > best) { best = held; out.copy(air); } return best; };
+    foes.wind = (p, out) => { let best = 0; for (const t of powers.whirlwinds.live()) { const k = powers.whirlwinds.flow(t, p, air); if (k > best) { best = k; out.copy(air); } } for (const h of [powers.hole, powers.maw]) { const pull = h.flow(p, air); if (pull > best) { best = pull; out.copy(air); } } const held = powers.shaping.flow(p, air); if (held > best) { best = held; out.copy(air); } return best; };
     foes.burns = (p) => (g.living.fireAt(p.x, p.z) > 0.35 || g.earth.meltAt(p.x, p.z) > 0.45) && p.y - terrainHeight(p.x, p.z) < 2.6;
     foes.live = (p) => g.living.charged(p.x, p.z) || terrainHeight(p.x, p.z) < 0;
     foes.smite = (at) => { powers.lightning.smite(at); g.audio?.play('zap', at); };
@@ -81,16 +80,48 @@ export class Adventure {
   *marks(): Iterable<Mark> { yield* this.foes.living(); for (const s of this.seals) if (s.kind === this.g.powers.current && !this.journal.solved.has(s.id)) yield s.mark; }
   private *aimables() { for (const f of this.foes.living()) yield { position: f.position, priority: f.breed.boss ? -0.9 : -0.7 }; for (const s of this.seals) if (s.kind === 'bolt' && !this.journal.solved.has(s.id)) yield { position: s.mark.position, priority: -0.6 }; }
 
-  save() { this.dirty = 0; try { localStorage.setItem(KEY, JSON.stringify(this.journal)); } catch { /* storage blocked */ } }
+  readonly saves = new Saves();
+  /** The journey to go on with when play begins. */
+  private opened: Save | null = null;
+  /** Everything worth keeping, as it stands. */
+  snapshot(): Save {
+    const { g } = this, p = g.player.position, dry = terrainHeight(p.x, p.z) > 0.5 && lavaAt(p.x, p.z) === null;
+    if (dry && !this.fallen && g.playing) this.stood = [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10];
+    return { journal: this.journal.toJSON(), at: this.stood, hour: g.sky.hour, element: g.powers.current, when: Date.now() };
+  }
+  /** The last firm ground. */
+  private stood: [number, number] | null = null;
+  private sinceSaved = 0;
+  /** Writes the journey down as you go. */
+  save() { this.dirty = this.sinceSaved = 0; if (!this.journal.empty) this.saves.write('auto', this.snapshot()); }
+  /** Puts a kept journey in place of this one. The world must be as new. */
+  open(s: Save) {
+    this.startOver(Journal.from(s.journal)); this.opened = s; this.settle();
+  }
+  /** Stands the keeper where the journey left off. */
+  settle() {
+    const { g, opened: s } = this;
+    this.opened = null;
+    if (!s) return;
+    if (s.hour !== null) g.sky.hour = s.hour;
+    g.choose(s.element, true);
+    const at = s.at;
+    if (at && terrainHeight(at[0], at[1]) > 0.5 && lavaAt(at[0], at[1]) === null) {
+      // High enough to stand on whatever was built there.
+      const top = 60, hit = g.physics.ray(new Vector3(at[0], top, at[1]), new Vector3(0, -1, 0), top + 5, 'terrain', 'solid');
+      g.player.place(new Vector3(at[0], top - (hit ?? top - terrainHeight(at[0], at[1])) + FOOT + 0.1, at[1]));
+      g.camera.snap(g.player.position, Math.atan2(at[0], at[1])); g.player.facing = g.camera.yaw + Math.PI; this.stood = at; this.target = null; this.arrived = true;
+    } else this.arrive(this.journal.places.has('court') ? 'court' : [...this.journal.places].find((id) => id in ARRIVE) ?? 'court');
+  }
 
   begin() {
     const fresh = this.journal.empty;
     this.health = this.journal.maxHealth; this.safe = 2;
     if (fresh) this.g.hud.lessons();
   }
-  startOver() {
-    this.journal = new Journal(); this.known = 1; this.health = this.journal.maxHealth; this.fallen = 0; this.target = null; this.hinted = ''; this.finds.restore(); this.g.cinder.settle(false);
-    this.foes.clear(); this.foes.calm = false; this.finds.clearMotes(); this.save();
+  startOver(journal = new Journal()) {
+    this.journal = journal; this.known = journal.level; this.stood = null; this.opened = null; this.sinceSaved = 0; this.safe = 2; this.health = this.journal.maxHealth; this.fallen = 0; this.target = null; this.hinted = ''; this.finds.restore(); this.g.cinder.settle(journal.altars.every(Boolean));
+    this.foes.clear(); this.foes.calm = false; this.finds.clearMotes();
   }
 
   private grew() {
@@ -203,6 +234,13 @@ export class Adventure {
   }
   toggleLock() { this.target = this.target ? null : this.nearestFoe(32) ?? this.nearestFoe(32, false); this.g.audio?.play('select'); }
 
+  /** Whoever stands nearest a spot on the glass, in pixels. */
+  under(x: number, y: number, reach = 64): Foe | null {
+    const cam = this.g.camera.camera; let best: Foe | null = null, near = reach;
+    for (const f of this.foes.living()) { air.copy(f.position).project(cam); if (air.z > 1 || f.position.distanceTo(this.g.player.position) > 45) continue; const d = Math.hypot((air.x * 0.5 + 0.5) * innerWidth - x, (0.5 - air.y * 0.5) * innerHeight - y); if (d < near) { near = d; best = f; } }
+    return best;
+  }
+
   /** Foes appear as you come near and are forgotten once you are far away. */
   private populate(dt: number) {
     const p = this.g.player.position, { foes, journal } = this;
@@ -266,6 +304,7 @@ export class Adventure {
     lit.ring = +journal.solved.has('ring'); lit.turbine = +journal.solved.has('turbine'); lit.lamp = +journal.solved.has('lamp'); lit.tide = +journal.solved.has('tide');
     if (this.cheer > 0 && (this.cheer -= dt) <= 0) g.creature.cheer = false;
     if (this.dirty > 0 && (this.dirty -= dt) <= 0) this.save();
+    else if (g.playing && !foes.fighting && !this.fallen && (this.sinceSaved += dt) > 20) this.save();
 
     const storm = journal.camps.has('storm') ? 0 : 1 - Math.min(1, Math.max(0, Math.hypot(p.x - STORM.x, p.z - STORM.z) - 30) / 55), calm = 0.16 + 0.14 * Math.sin(this.clock * 0.021);
     this.weather = this.fixedWeather ?? lerp(this.weather, Math.max(calm, storm * 0.9), damp(0.35, dt));

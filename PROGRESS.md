@@ -129,9 +129,27 @@ The island defence (milestone 5) is gone, as asked. The beacons, the timer and t
 - **Earth**, a seventh element with the usual stream, burst, great power and second jump.
 - **Older powers leave marks too**: the phoenix, the black hole, falling stars, thunderclap and Skybreaker dig craters, and over the sea they dent it.
 - **Three hidden chests**: two on the sea bed and one under the grass. Two boons: Aftershock, and a longer grip.
-- **The ground is drawn in tiles**, so what is behind the camera is skipped. Grass and trees are still one piece each.
+- **The ground is drawn in tiles**, so what is behind the camera is skipped. Grass and trees were still one piece each at this point.
+
+## In the hand, and kept journeys
+
+- **Taking things up.** A tap on the open hand brings the element in use over the palm: a boulder out of the ground (which keeps the hole), a ball of
+  water, a block of ice, a fireball, a knot of lightning, a ball of wind or a black hole. It hangs on a spring, so heavy things lag.
+- **Turning it into something else.** Any element can be worked in. Rock burns, melts, cools to obsidian, frosts over or carries a charge. Water
+  freezes from its surface inward. Whatever can break breaks into 40 pieces, drawn in one call, which keep what they were made of.
+- **Throwing with a finger.** The speed of the flick sets the distance, its direction the aim, and its bend the curve. Circles wind it up, resting makes it
+  grow. A dotted line and a ring show where a plain throw would land. It leans towards whoever stands near where it was thrown.
+- **In flight** it is steered by the view, hurried, called back, sent after another foe, or burst. Flat throws skip on the sea.
+- **Black holes** from size 0.5 to 3. Pull, reach and time open all grow with size. Large ones pull up trees, tear the ground and heap the sea.
+- **Kept journeys.** Written by itself every 20 seconds out of a fight and on leaving, with the place, hour and element. Three slots, a restart that asks first, and a spare copy
+  of the journey last left. Older saves still open.
+- **Only what is in view is drawn** of grass, trees and rocks. They are sorted into areas, and each frame the ones in view are packed to the front of
+  a single mesh, so there are no extra draw calls. Grass thins with distance. On the beach that saves about 23k triangles on high and 8k on low.
 
 ## Problems met and what was done
+
+- Splitting grass and trees into a mesh for each area took the beach from 145 to 232 draw calls. Packing the visible ones into one mesh replaced it.
+- A held black hole that was still being carried dug up the ground under its owner. It now waits until it is thrown.
 
 - The parted sea first stayed open as a hole that spread. Neighbouring cells of the simulation reckoned the flow between them differently,
   so water was lost. They now share one figure, and tests check that the sea closes and comes to rest.
@@ -172,12 +190,15 @@ From `npm run bench`, desktop Chromium with the CPU slowed 4x, game logic and ph
 | Parting the sea | 7.5 ms | 9.8 ms | 14.3 ms |
 | Digging, then a volcano | 6.5 ms | 17.4 ms | 19.1 ms |
 
-The last two rows are from a later day, when the island row read 3.1 ms. While the sea is in motion, every scene costs about 4 ms more.
+| A giant black hole, thrown | 3.2 ms | 12.9 ms | 13.9 ms |
+| Forty burning shards | 3.1 ms | 13.3 ms | 15.3 ms |
+
+The last four rows are from later days, when the island row read 3.1 and 3.4 ms. While the sea is in motion, every scene costs about 4 ms more.
 
 The speed of the test machine varies from day to day by up to three times, so compare rows with each other, not with older tables.
 
-Drawing, over seven views: 79 to 145 draw calls and 247k to 307k triangles on high, of which the glow is about 15 calls, and 42 to 115
-calls and 118k to 182k triangles on low. Tiles of ground brought more calls and fewer triangles than before. Download: about 2 MB
+Drawing, over seven views: 78 to 145 draw calls and 184k to 284k triangles on high, of which the glow is about 15 calls, and 42 to 115
+calls and 94k to 174k triangles on low. Something in the hand adds a few calls. Download: about 2 MB
 compressed, most of it the physics engine.
 
 ## Publishing: steps for the repository owner
@@ -189,6 +210,11 @@ compressed, most of it the physics engine.
 
 ## Could not test
 
+- **Flicking, curving and winding up with a real thumb.** Tests send real touch events at made-up speeds. How fast a flick has to be, how strongly it curves,
+  and how easy the held thing is to catch with a finger are guesses until someone plays it on a phone.
+- **A giant black hole on a phone's GPU.** It can fill most of the screen with see-through layers.
+- **Whether the new throws are too strong** for the guardians, or make the older powers seem weak.
+- **Saves on a real phone.** Chrome can clear a site's storage when the phone runs low. The game asks it not to, but it may refuse.
 - **Shaping the world on a real phone.** The simulated sea and the rebuilding of ground were timed with a slowed processor only. Digging is the
   likeliest place for a short hitch. The walls of water fill the screen with a costly shader, which only a phone's GPU can judge.
 - **How the open hand feels**: steering by looking, how long the grip lasts, and whether its button sits well under a thumb.
@@ -207,7 +233,7 @@ compressed, most of it the physics engine.
 - **How the controls feel under real thumbs**: button sizes, the wheel, sliding on the big button to aim, and lock-on.
 - **Whether the new guardian tuning is right.** Tests check staggering, dodging and damage, not a whole fight.
 - **How the movement feels.** Poses were checked in still frames, not by watching it run at full speed.
-- **Saved progress** was tested by reloading, not across a browser update or with storage blocked.
+- **Saved progress** was tested by reloading, not across a browser update.
 - **Automatic resolution scaling** is unit tested, but not seen reacting to a real slow GPU.
 - **The new powers on a real phone.** Their transparent layers fill much of the screen, which only a phone's GPU can judge.
   Ice, fire and wet ground add work for each pixel of sea and land they cover.

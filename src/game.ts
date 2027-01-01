@@ -15,10 +15,12 @@ import { PROFILES, loadSettings, saveSettings } from './core/settings';
 import { Adventure } from './game/adventure';
 import { BOONS } from './game/boons';
 import { CAMPS, CHESTS, SHARDS } from './game/journal';
+import { SLOTS, ago, summary, type Slot } from './game/saves';
 import { Creature } from './creature/creature';
 import { Physics } from './physics';
 import { Player, type AirJump } from './player';
 import { Fx } from './powers/fx';
+import { GROW } from './powers/conjure';
 import { Powers } from './powers/powers';
 import { DODGE, DODGE_WAIT } from './player';
 import { Wings } from './creature/wings';
@@ -98,7 +100,11 @@ export class Game {
     this.hud = new Hud(ui, this.settings, {
       start: () => this.start(),
       pause: (open) => { this.paused = open; this.input.enabled = !open; this.input.reset(); if (open) this.audio?.suspend(); else this.audio?.unlock(); },
-      startOver: () => this.restart(),
+      startOver: () => { this.restart(); if (!this.playing) this.start(); },
+      saves: () => (['auto', ...SLOTS, 'before'] as const).map((slot) => { const s = this.adventure.saves.read(slot); return { slot, line: s ? summary(s) : '', when: s ? ago(s.when) : '' }; }),
+      save: (slot) => { void navigator.storage?.persist?.().catch(() => false); return !this.adventure.journal.empty && this.adventure.saves.write(slot, this.adventure.snapshot()); },
+      load: (slot) => this.open(slot),
+      forget: (slot) => this.adventure.saves.clear(slot),
       settings: () => this.applySettings(),
       view: () => {
         const { journal, goal, canTravel } = this.adventure, { position: p, facing } = this.player;
@@ -116,7 +122,7 @@ export class Game {
     this.input = new Input(canvas, this.hud.stick, this.hud.knob);
     this.hud.input = this.input;
     window.addEventListener('resize', () => this.resize());
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.playing) { this.hud.openMenu(); } });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.playing) { this.adventure.save(); this.hud.openMenu(); } });
   }
 
   get profile() { return PROFILES[this.settings.quality]; }
@@ -148,6 +154,12 @@ export class Game {
     this.creature = new Creature(this.scene); this.wings = new Wings(this.scene);
     this.powers = new Powers(this, { ferns, detail, grain });
     this.powers.shaping.onSound = (s, at) => this.audio?.play(s, at);
+    const { conjure } = this.powers;
+    conjure.onSound = (s, at) => this.audio?.play(s, at);
+    conjure.onThrow = () => { this.creature.throw(); buzz(18); };
+    conjure.onChange = (did) => { if (did) { this.hud.flash(did); buzz(10); } };
+    this.powers.onPluck = (x, z, r) => { if (this.terrain.pluck(x, z, r)) this.audio?.play('rip', this.powers.conjure.at); };
+    this.powers.onGulp = (at, r) => this.terrain.gulp(at, r);
     this.powers.onCrack = (at) => this.audio?.play('stone', at);
     this.ruins = new Ruins(this.scene, this.physics, this.particles, grain);
     this.powers.onHit.push((h) => this.ruins.hit(h));
@@ -197,7 +209,7 @@ export class Game {
     for (const o of hidden) o.visible = false;
   }
 
-  draw() { this.glow.draw(env.uNight.value); }
+  draw() { this.terrain.cull(this.camera.camera); this.glow.draw(env.uNight.value); }
 
   /** A slow flight around the island while the title shows. */
   private titleView(dt: number) {
@@ -210,14 +222,28 @@ export class Game {
   spawnPoint() { return new Vector3(SPAWN.x, terrainHeight(SPAWN.x, SPAWN.z) + 1.2, SPAWN.z); }
 
   start() {
-    this.audio?.unlock(); this.adventure.begin();
-    if (this.adventure.journal.places.has('court')) this.adventure.arrive('court'); else this.camera.snap(this.player.position, 0);
+    this.audio?.unlock(); this.adventure.begin(); this.camera.snap(this.player.position, 0); this.adventure.settle();
     this.playing = true; this.input.enabled = true; this.hud.hideTitle();
   }
+  /** Undoes everything that was done to the world. */
+  private renew() {
+    this.player.place(this.spawnPoint()); this.waves.surges.length = 0; this.waves.ices.length = 0; this.powers.reset(); this.earth.reset(); this.earth.flush(); this.terrain.reset(); this.waves.swell.reset(); this.living.reset(); this.ruins.reset(); this.landmarks.reset();
+  }
+  /** Keeps the journey that is running, in case leaving it was a mistake. */
+  private setAside() { const { journal, saves } = this.adventure; if (!journal.empty) saves.write('before', this.playing ? this.adventure.snapshot() : saves.read('auto') ?? this.adventure.snapshot()); }
   /** Forgets everything and begins again on the beach. */
   restart() {
-    this.player.place(this.spawnPoint()); this.waves.surges.length = 0; this.waves.ices.length = 0; this.powers.reset(); this.earth.reset(); this.earth.flush(); this.terrain.reset(); this.waves.swell.reset(); this.living.reset(); this.ruins.reset(); this.landmarks.reset();
-    this.adventure.startOver(); this.choose('surge', true); this.camera.snap(this.player.position, 0);
+    this.setAside(); this.renew();
+    this.adventure.startOver(); this.adventure.saves.clear('auto'); this.choose('surge', true); this.camera.snap(this.player.position, 0);
+  }
+  /** Goes back to a kept journey. */
+  open(slot: Slot) {
+    const s = this.adventure.saves.read(slot);
+    if (!s) return false;
+    if (slot !== 'auto') this.setAside();
+    this.renew(); this.adventure.open(s); this.adventure.saves.write('auto', s);
+    if (!this.playing) this.start();
+    return true;
   }
   choose(id: PowerId, quiet = false) { this.powers.current = id; this.player.airJump = AIR[id]; this.hud.choose(id, quiet); if (!quiet) this.audio?.play('select'); }
   get weather() { return this.adventure.weather; }
@@ -284,7 +310,10 @@ export class Game {
     const real = dt; dt *= this.hitStop > 0 ? 0.12 : this.slow;
     this.player.setIntent(w.x, w.z, this.input.takeJump(), this.input.jumpHeld);
     const pick = this.input.takeChoice(), burst = this.input.takeBurst(), { powers, adventure } = this;
-    if (pick && pick !== powers.current) this.choose(pick);
+    const look = this.input.takeLook();
+    powers.steer.x = powers.conjure.flying ? look.x * 0.0052 : 0; powers.steer.y = powers.conjure.flying ? -look.y * 0.0042 : 0;
+    this.conjuring(real, pick);
+    if (pick && pick !== powers.current && !powers.conjure.held) this.choose(pick);
     const step = this.input.takeStep(), pinch = this.input.takePinch();
     if (step) this.choose(stepElement(powers.current, step));
     if (pinch !== 1) { this.settings.distance = this.camera.zoom = clamp(this.settings.distance * pinch, 0.7, 1.5); saveSettings(this.settings); }
@@ -292,19 +321,20 @@ export class Game {
     if (this.input.takeLock()) adventure.toggleLock();
     if (adventure.fallen) this.player.setIntent(0, 0, false, false);
     if (this.input.wantsDodge && !adventure.fallen && this.tryDodge(w)) this.input.dodged();
-    powers.hold(this.input.castHeld && !adventure.fallen); powers.shape(this.input.shapeHeld && !adventure.fallen);
+    powers.hold(this.input.castHeld && !adventure.fallen); powers.shape(this.input.shapeHeld && !adventure.fallen && powers.conjure.state === 'none');
     // A great power that is still gathering answers with the quick one instead.
     if (burst && !adventure.fallen && !(burst === 'big' && powers.cast(powers.current, w))) powers.burst();
     this.powers.update(dt);
-    this.player.speedScale = (powers.streaming ? 0.72 : powers.shaping.active ? 0.86 : 1) * (adventure.journal.boons.has('tailwind') ? 1.17 : 1);
+    this.player.speedScale = (powers.streaming ? 0.72 : powers.shaping.active ? 0.86 : 1 - powers.conjure.burden) * (adventure.journal.boons.has('tailwind') ? 1.17 : 1);
     if (this.player.rolling > 0 && adventure.journal.boons.has('ghost')) powers.pass(this.player.position, this.stepping);
     this.hud.ability(powers.quick[powers.current], powers.ready[powers.current], this.input.charge, 1 - Math.max(0, this.player.dodgeWait) / DODGE_WAIT, powers.shaping.grip, !!powers.shaping.active);
     this.physics.update(dt);
     this.player.interpolate();
     const { position, facing, velocity, motion } = this.player, slope = this.waves.sample(position.x, position.z);
-    this.creature.update(dt, { position, facing, velocity, motion, ground: Math.max(terrainHeight(position.x, position.z), slope.y, this.living.footing(position.x, position.z, slope.y) ?? -99), slopeX: slope.nx, slopeZ: slope.nz, stream: powers.streaming, shape: powers.shaping.active, pitch: powers.pitch, watch: adventure.target?.position ?? adventure.interest });
+    this.creature.update(dt, { position, facing, velocity, motion, ground: Math.max(terrainHeight(position.x, position.z), slope.y, this.living.footing(position.x, position.z, slope.y) ?? -99), slopeX: slope.nx, slopeZ: slope.nz, stream: powers.streaming, shape: powers.shaping.active ?? (powers.conjure.held ? 'carry' : null), pitch: powers.pitch, watch: adventure.target?.position ?? adventure.interest });
     this.wings.update(dt, motion === 'glide', this.creature, TINT[powers.current], velocity);
-    this.camera.update(real, this.player.position, this.player.velocity, this.input.takeLook(), this.input.lookIdle, motion === 'air' || motion === 'glide', adventure.target?.position ?? null, this.creature.dip, !!powers.streaming, !!powers.shaping.active);
+    this.camera.update(real, this.player.position, this.player.velocity, look, this.input.lookIdle, motion === 'air' || motion === 'glide', adventure.target?.position ?? null, this.creature.dip, !!powers.streaming || powers.conjure.held, !!powers.shaping.active || (powers.conjure.held && powers.conjure.radius > 1.3));
+    this.hold();
     this.earth.update(dt, position); this.terrain.update(dt, this.waves.swell.active);
     this.floaters.update();
     this.ruins.update(dt);
@@ -324,6 +354,40 @@ export class Game {
     if (!this.playing) this.titleView(dt);
     this.rain.update(this.camera.camera.position); this.fireflies.update(this.camera.camera.position, this.renderer.domElement.height);
     this.sky.update(dt, this.physics.displayTime, this.player.position, this.camera.camera.position);
+  }
+
+  /** Fingers and buttons, for whatever is in the hand or in the air. */
+  private conjuring(dt: number, pick: PowerId | null) {
+    const { input, powers, adventure, hud } = this, c = powers.conjure, hand = input.takeHand(), cut = input.takeCut(), back = input.takeBack(), mix = input.takeMix(), swipe = input.takeSwipe(), wind = input.takeWind(), squeeze = input.takeSqueeze(), flick = input.takeFlick(), tap = input.takeTap(), grab = input.grab;
+    const foe = tap && this.playing ? adventure.under(tap.x, tap.y) : null;
+    if (adventure.fallen) { if (c.held) c.drop(); return; }
+    if (c.flying) {
+      // Once it has left the hand: flick up to hurry it, down to call it back, tap to burst it, or tap somebody to send it after them.
+      if (hand || flick === 'up') c.boost(); else if (back || flick === 'down') c.recall(); else if (foe) { adventure.target = foe; c.seek(foe); } else if (cut || tap) c.split();
+      return;
+    }
+    if (foe) { adventure.target = foe; this.audio?.play('select'); buzz(8); }
+    if (!c.held) { if (hand && !powers.shaping.active && !c.take(powers.current)) hud.flash('The hand is tired'); return; }
+    if (pick) c.infuse(pick); else if (mix) c.infuse(powers.current);
+    if (cut) c.split();
+    if (back) { c.drop(); return; }
+    if (wind) { const was = c.spin; c.wind(wind); if (was < 1 && c.spin >= 1) { buzz(30); this.audio?.play('updraft'); } }
+    if (squeeze !== 1) c.grow((squeeze - 1) * 2);
+    // Keeping still on it, or holding the hand button, makes it grow.
+    if (input.shapeHeld || (grab && grab.still > 0.3)) c.grow(GROW * dt);
+    c.drag(grab ? { x: (grab.x / innerWidth) * 2 - 1, y: 1 - (grab.y / innerHeight) * 2 } : null);
+    if (swipe) c.throw(swipe); else if (hand) c.throw();
+  }
+  /** Tells the glass where the held thing is, so a finger can find it. */
+  private hold() {
+    const c = this.powers.conjure, cam = this.camera.camera, { input } = this;
+    input.flight = c.flying; input.zone = null;
+    if (c.held && c.state === 'held') {
+      tmp.copy(c.at).project(cam);
+      const r = (c.radius / Math.max(1, c.at.distanceTo(cam.position))) * innerHeight / (2 * Math.tan((cam.fov * Math.PI) / 360));
+      if (tmp.z < 1) input.zone = { x: (tmp.x * 0.5 + 0.5) * innerWidth, y: (0.5 - tmp.y * 0.5) * innerHeight, r: clamp(r * 1.35, 62, 190) };
+    }
+    this.hud.forge(c.matter, c.state, c.spin, input.zone, input.grab?.path ?? null);
   }
 
   /** Away from trouble: where the stick points, or a hop backwards. */

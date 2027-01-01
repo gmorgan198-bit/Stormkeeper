@@ -34,7 +34,7 @@ export interface CreatureInput {
   /** The element being held, and how far up or down it points. */
   stream: PowerId | null; pitch: number;
   /** The element with which it has hold of the world. */
-  shape: PowerId | null;
+  shape: PowerId | 'carry' | null;
   /** Something that holds its attention. */
   watch: Vector3 | null;
 }
@@ -72,7 +72,10 @@ export class Creature {
   private heldId: PowerId = 'surge';
   private grasp = 0;
   private graspFor = 0;
-  private graspId: PowerId = 'surge';
+  private graspId: PowerId | 'carry' = 'surge';
+  /** Seconds since something was thrown. */
+  private threw = 9;
+  throw() { this.threw = 0; this.cast = null; if (this.motion === 'ground') this.bounce.kick(2.4); }
   /** One full turn of the whole body: how far through, how long, and about which of its own axes. */
   private flip = 1;
   private flipTime = 0.56;
@@ -162,7 +165,7 @@ export class Creature {
     else this.air(o.velocity.y, t);
     this.tail(t, speed, o);
     this.watch(o);
-    this.stream(dt, o, t); this.hold(dt, o, t);
+    this.stream(dt, o, t); this.hold(dt, o, t); this.lob(dt);
     this.casting(dt);
 
     for (const b of BONES) if (!LEG_BONES.has(b)) for (let i = 0; i < 3; i++) this.shown[b][i] = this.springs[b][i]!.update(dt, p[b][i]!);
@@ -454,6 +457,8 @@ export class Creature {
     switch (this.graspId) {
       // Palms together, then pushed apart as the walls are.
       case 'surge': for (const [arm, fore, hand, s] of ARMS) { set(arm, lerp(-1.55, -1.0, go) - lean + strain, 0, s * lerp(-0.1, 1.28, go)); set(fore, lerp(-0.9, -0.28, go) + strain, 0, 0); set(hand, lerp(0, -0.35, go), 0, s * 0.4 * go); } set('chest', lerp(0.3, -0.16, go), 0, 0); set('head', -0.08, 0, 0); break;
+      // One palm up under whatever hangs there, the other arm out for balance. The legs go on as they were.
+      case 'carry': set('armR', -2.35 - lean * 0.5 + slow * 0.07, 0, -0.32 + slow * 0.04); set('foreR', -0.42 - slow * 0.08, 0, 0); set('handR', 1.05, 0, 0); set('armL', -0.25, 0, 0.62 + slow * 0.05); set('foreL', -0.75, 0, 0); set('chest', -0.1, 0.2, 0.05); set('head', -0.2, -0.12, 0); break;
       // Lifting from the knees, the load on both palms.
       case 'stone': for (const [arm, fore, hand, s] of ARMS) { set(arm, lerp(-0.55, -2.15, go) - lean * 0.6 + strain, 0, s * 0.42); set(fore, lerp(-0.25, -0.75, go) + strain, 0, 0); set(hand, 0.7, 0, 0); } set('spine', lerp(0.5, -0.05, go), 0, 0); set('chest', lerp(0.35, -0.14, go), 0, 0); set('head', lerp(0.2, -0.32, go), 0, 0); this.bounce.value = Math.max(this.bounce.value, 0.2 * (1 - go)); break;
       // Stirring the sky, one hand after the other.
@@ -467,6 +472,16 @@ export class Creature {
       // Weight leaves it too: arms drift up and open.
       case 'star': for (const [arm, fore, hand, s] of ARMS) { set(arm, lerp(-0.9, -2.0, go) + slow * 0.12, 0, s * (0.85 + slow * 0.1)); set(fore, -0.5 - slow * 0.1, 0, 0); set(hand, 0.55, 0, 0); } set('chest', -0.2 + slow * 0.04, 0, 0); set('head', -0.3, 0, 0); break;
     }
+  }
+
+  /** An overarm throw: the whole side of the body goes with it. */
+  private lob(dt: number) {
+    if (this.threw > 0.62) return;
+    this.threw += dt;
+    const t = this.threw, go = smoothstep(0, 0.13, t), past = smoothstep(0.1, 0.3, t), set = this.setter(1 - smoothstep(0.34, 0.6, t));
+    set('armR', lerp(lerp(-3.05, -1.5, go), -0.35, past), 0.1, lerp(-0.25, 0.35, past)); set('foreR', lerp(-0.9, -0.05, go), 0, 0); set('handR', lerp(-0.6, 0.5, go), 0, 0);
+    set('armL', lerp(-1.3, 0.75, go), 0, lerp(0.3, 0.7, go)); set('foreL', -0.6, 0, 0);
+    set('chest', lerp(-0.25, 0.42, go), lerp(-0.6, 0.55, go), 0); set('spine', lerp(-0.1, 0.25, go), lerp(-0.2, 0.25, go), 0); set('head', lerp(0, -0.35, go), lerp(0.4, -0.45, go), 0);
   }
 
   private casting(dt: number) {
