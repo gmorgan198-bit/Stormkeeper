@@ -8,10 +8,10 @@ import { LIVING_GLSL } from './living';
 import { SKY_GLSL, env } from './sky';
 import { WAVE_GLSL, type WaveField } from './waves';
 
-export const SHORE_HALF = 160;
+export const SHORE_HALF = 190;
 
 /** Seabed heights as a texture, for depth colour and shoreline foam. */
-function shoreMap(size = 256) {
+function shoreMap(size = 304) {
   const data = new Uint16Array(size * size);
   for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
     const x = ((i + 0.5) / size * 2 - 1) * SHORE_HALF, z = ((j + 0.5) / size * 2 - 1) * SHORE_HALF;
@@ -106,11 +106,12 @@ void main() {
   float thin = smoothstep(0.02, 0.6, length(vShape.xy)) * (1.0 - exp(-lift * 0.45));
   body += vec3(0.02, 0.42, 0.38) * thin * (0.35 + 1.5 * through) * mix(1.0, 0.65, uStorm);
   body += vec3(0.015, 0.10, 0.11) * max(dot(N, uSunDir), 0.0);
+  body *= mix(vec3(1.0), vec3(0.20, 0.27, 0.42), uNight);
   vec3 c = mix(body, sky, fresnel);
 
   vec3 H = normalize(V + uSunDir);
   float NH = max(dot(N, H), 0.0);
-  c += vec3(1.0, 0.86, 0.62) * (pow(NH, 420.0) * 5.0 + pow(NH, 60.0) * 0.16) * (1.0 - uStorm * 0.85);
+  c += mix(mix(vec3(1.0, 0.86, 0.62), vec3(1.3, 0.55, 0.25), uDusk), vec3(0.34, 0.46, 0.66), uNight) * (pow(NH, 420.0) * 5.0 + pow(NH, 60.0) * 0.16) * (1.0 - uStorm * 0.85) * min(1.0, abs(uNight - 0.5) * 2.4);
 
   // Foam: breaking crests, surge fronts, lines washing up the shore.
   vec2 lace = texture2D(uDetail, vRest * 0.075 + d1 * 0.03 + uTime * 0.006).ba;
@@ -123,7 +124,7 @@ void main() {
   float cover = clamp(crest * 0.95 + surge * 0.9 + shore, 0.0, 1.25);
   float foam = smoothstep(1.02 - cover, 1.32 - cover * 0.75, web + 0.18) * smoothstep(0.02, 0.2, cover);
   float haze = clamp(cover, 0.0, 1.0) * 0.16;
-  vec3 foamColor = mix(vec3(0.93, 0.97, 0.96), vec3(0.50, 0.60, 0.66), uStorm * 0.75) * (0.72 + 0.35 * max(dot(N, uSunDir), 0.0)) + uFlash * 0.4;
+  vec3 foamColor = mix(vec3(0.93, 0.97, 0.96), vec3(0.50, 0.60, 0.66), uStorm * 0.75) * (0.72 + 0.35 * max(dot(N, uSunDir), 0.0)) * mix(vec3(1.0), vec3(0.24, 0.33, 0.50), uNight) + uFlash * 0.4;
   c = mix(c, foamColor, clamp(foam * 0.92 + haze, 0.0, 1.0));
 
   // Ice: ferns of frost first, then a glassy sheet with rounded rims; cracks open into drifting floes as it thins.
@@ -155,7 +156,7 @@ void main() {
       // Long hairline cracks run through even the soundest ice.
       float line = texture2D(uDetail, vWorld.xz * 0.028 + d2 * 0.02).b;
       frozen = mix(frozen, vec3(0.88, 0.97, 1.0), smoothstep(0.80, 0.97, line) * 0.55);
-      frozen *= 1.0 - uStorm * 0.38;
+      frozen *= (1.0 - uStorm * 0.38) * mix(vec3(1.0), vec3(0.34, 0.44, 0.60), uNight);
       frozen += vec3(1.0, 0.9, 0.72) * pow(max(dot(In, normalize(V + uSunDir)), 0.0), 140.0) * 1.5 * (1.0 - uStorm * 0.85) * (1.0 - drift) + uFlash * vec3(0.3, 0.38, 0.5);
       vec2 stand = vWorld.xz - uStander.xy;
       frozen *= 1.0 - 0.5 * uStander.z * exp(-dot(stand, stand) * 2.6);

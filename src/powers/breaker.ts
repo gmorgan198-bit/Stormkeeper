@@ -20,11 +20,11 @@ export const BODY = `
     float f = 0.03 + 0.85 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
     vec3 R = reflect(-V, N); R.y = abs(R.y);
     float through = pow(max(dot(V, -normalize(vec3(uSunDir.x, 0.1, uSunDir.z))), 0.0), 2.0);
-    vec3 c = mix(vec3(0.01, 0.17, 0.27), vec3(0.05, 0.60, 0.60), thin) * (1.0 - uStorm * 0.4);
+    vec3 c = mix(vec3(0.01, 0.17, 0.27), vec3(0.05, 0.60, 0.60), thin) * (1.0 - uStorm * 0.4) * mix(vec3(1.0), vec3(0.34, 0.44, 0.62), uNight);
     c += vec3(0.05, 0.42, 0.36) * thin * (0.35 + through * 1.4);
     c = mix(c, skyColor(normalize(R)), f * 0.8);
     c += vec3(1.0, 0.9, 0.7) * pow(max(dot(N, normalize(V + uSunDir)), 0.0), 90.0) * 1.3 * (1.0 - uStorm);
-    return mix(c, vec3(0.92, 0.98, 1.0) * (1.0 - uStorm * 0.35) + uFlash * 0.3, foam);
+    return mix(c, vec3(0.92, 0.98, 1.0) * (1.0 - uStorm * 0.35) * mix(vec3(1.0), vec3(0.34, 0.44, 0.62), uNight) + uFlash * 0.3, foam);
   }`;
 
 /**

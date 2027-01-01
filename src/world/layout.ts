@@ -5,7 +5,21 @@ export interface Isle { name: string; x: number; z: number; r: number }
 export const MAIN: Isle = { name: 'Haven', x: 0, z: 0, r: 84 };
 export const TIDE: Isle = { name: 'Tide Rest', x: 130, z: -58, r: 17 };
 export const STORM: Isle = { name: 'Stormwatch', x: -120, z: 76, r: 23 };
-export const ISLES: Isle[] = [MAIN, TIDE, STORM];
+export const CINDER: Isle = { name: 'Cinder Isle', x: -118, z: -88, r: 38 };
+export const ISLES: Isle[] = [MAIN, TIDE, STORM, CINDER];
+
+/** From the middle of Cinder Isle to the main island: the side with the beach and the gate. */
+export const TOWARDS = { x: 0.8, z: 0.6 };
+const outward = (turn: number, d: number) => { const c = Math.cos(turn), s = Math.sin(turn); return { x: CINDER.x + (TOWARDS.x * c - TOWARDS.z * s) * d, z: CINDER.z + (TOWARDS.z * c + TOWARDS.x * s) * d }; };
+/** The crater: an arena, a moat of lava, and a wall with one gate. */
+export const KILN = { x: CINDER.x, z: CINDER.z, y: 7, r: 11, moat: 15.6, rim: 19 };
+export const GATE = outward(0, 18.6);
+export const CINDER_BEACH = outward(0, 30);
+/** Each wakes to one element. */
+export const ALTARS = [{ id: 'altar-ember', kind: 'ember', ...outward(1.35, 28.5) }, { id: 'altar-star', kind: 'star', ...outward(Math.PI, 28.5) }, { id: 'altar-tide', kind: 'surge', ...outward(-1.35, 28.5) }] as const;
+const POOL_R = 6.4, ALTAR_R = 1.9;
+/** Every body of lava, and the height of its surface. */
+export const LAVA = [...ALTARS.map((a) => ({ x: a.x, z: a.z, r: POOL_R + 0.5, inner: 1.2, y: 2.3 })), { x: KILN.x, z: KILN.z, r: KILN.moat + 1, inner: KILN.r - 0.8, y: 6.45 }];
 
 export const HEART = { x: 0, z: 30 };
 export const SUMMIT = { x: -16, z: -36, y: 30 };
@@ -41,6 +55,8 @@ export const PLACES: Place[] = [
   { id: 'cove', name: 'Quiet Cove', ...COVE, r: 12, note: 'Nobody comes here by accident.' },
   { id: 'tide', name: 'Tide Rest', x: TIDE.x, z: TIDE.z, r: 20, note: 'The last sand before open sea.' },
   { id: 'storm', name: 'Stormwatch', x: STORM.x, z: STORM.z, r: 25, note: 'The Warden has never left its post.' },
+  { id: 'cinder', name: 'Cinder Shore', ...CINDER_BEACH, r: 15, note: 'Cold makes stone of fire. Three altars sleep here.' },
+  { id: 'kiln', name: 'The Kiln', x: KILN.x, z: KILN.z, r: 12, note: 'Something turns over in the lava.' },
 ];
 export const placeOf = (id: string) => PLACES.find((p) => p.id === id)!;
 
@@ -63,6 +79,8 @@ const PATHS: Node[][] = [
   [[42, 25, 4.8], [39, 38, 7], [48, 46, 10.5], [55, 40, 13]],
   // Over the bridge to the pines
   [[50, -5.5, 4.6], [51, -24, 5], [44, -46, 5.5], [33, -58]],
+  // Up from the black beach, through the gate and over the moat
+  [[outward(0, 41).x, outward(0, 41).z, 0.7], [CINDER_BEACH.x, CINDER_BEACH.z, 3], [GATE.x, GATE.z, KILN.y], [outward(0, 9).x, outward(0, 9).z, KILN.y]],
 ];
 const WIDE = 1.5, VERGE = 5.2;
 
@@ -77,6 +95,22 @@ const gouge = (h: number, x: number, z: number, a: Node, b: Node, r0: number, r1
   const { d } = nearest(x, z, a, b);
   return d > r1 ? h : Math.min(h, lerp(level, h, smoothstep(r0, r1, d)));
 };
+
+/** Cinder Isle: a broken cone with a floor inside, and three pools on its skirts. */
+function forge(h: number, x: number, z: number) {
+  const d = Math.hypot(x - KILN.x, z - KILN.z), rough = (fbm(x * 0.13 + 3, z * 0.13 + 7, 3) - 0.5) * 5;
+  const cone = 15.5 * smoothstep(28.5, KILN.rim, d + rough * 0.7);
+  h += cone * smoothstep(-1, 1, h);
+  if (d < KILN.rim) { h = lerp(KILN.y - 1.1, h + rough * 0.4, smoothstep(KILN.moat, KILN.rim - 1, d)); h = lerp(KILN.y, h, smoothstep(KILN.r, KILN.r + 1.1, d)); }
+  for (const a of ALTARS) {
+    const k = Math.hypot(x - a.x, z - a.z);
+    if (k > 11) continue;
+    h = lerp(2.9, h, smoothstep(7.4, 11, k));
+    if (k < 7.4) h = lerp(1.6, 2.9, smoothstep(POOL_R - 0.9, POOL_R + 0.3, k));
+    if (k < ALTAR_R + 1) h = lerp(3, h, smoothstep(ALTAR_R, ALTAR_R + 1, k));
+  }
+  return flatten(h, x, z, CINDER_BEACH.x, CINDER_BEACH.z, 5, 10, 3);
+}
 
 /** The land before any path is cut into it. */
 function wild(x: number, z: number): number {
@@ -95,6 +129,7 @@ function wild(x: number, z: number): number {
     } else k = SEA_FLOOR * smoothstep(0, 46, -m) + Math.max(-0.7, m * 0.07);
     h = Math.max(h, k);
   }
+  if (Math.hypot(x - CINDER.x, z - CINDER.z) < 50) return Math.max(forge(h, x, z), SEA_FLOOR);
   if (Math.hypot(x, z) > MAIN.r + 30) {
     h = flatten(h, x, z, STORM.x, STORM.z, 11, 16, 2.6);
     return Math.max(h, SEA_FLOOR);
@@ -129,7 +164,7 @@ const ROUTES = PATHS.map((p) => p.map(([x, z, y]): [number, number, number] => [
 /** Height and how much of a path lies here, 0..1. */
 function shape(x: number, z: number): [number, number] {
   let h = wild(x, z), on = 0;
-  if (Math.hypot(x, z) > MAIN.r + 10) return [h, 0];
+  if (Math.hypot(x, z) > MAIN.r + 10 && Math.hypot(x - CINDER.x, z - CINDER.z) > 48) return [h, 0];
   let best = Infinity, level = 0;
   for (const r of ROUTES) for (let i = 1; i < r.length; i++) {
     const a = r[i - 1]!, b = r[i]!, { t, d } = nearest(x, z, a, b);
@@ -159,6 +194,18 @@ export const terrainHeight = (x: number, z: number) => read(heights, x, z, SEA_F
 /** 0 off the paths, 1 in the middle of one. */
 export const pathAt = (x: number, z: number) => read(ways, x, z, 0);
 
+/** Surface of the lava here, or null where there is none. */
+export function lavaAt(x: number, z: number) {
+  for (const l of LAVA) if (Math.hypot(x - l.x, z - l.z) < l.r && terrainHeight(x, z) < l.y) return l.y;
+  return null;
+}
+/** How warm the rock is from lava close by, 0 to 1. */
+export function heatAt(x: number, z: number) {
+  let k = 0;
+  for (const l of LAVA) { const d = Math.hypot(x - l.x, z - l.z), y = terrainHeight(x, z) - l.y; if (d < l.r + 4) k = Math.max(k, smoothstep(l.r + 4, l.r - 0.5, d) * smoothstep(3.4, 0, y) * (l.inner > 5 ? smoothstep(l.inner - 3.5, l.inner + 0.8, d) : 1)); }
+  return k;
+}
+
 export function terrainNormalY(x: number, z: number) {
   const e = CELL / 2;
   const gx = (terrainHeight(x + e, z) - terrainHeight(x - e, z)) / (2 * e);
@@ -170,6 +217,7 @@ export function terrainNormalY(x: number, z: number) {
 export const openGround = (x: number, z: number) => Math.min(
   Math.hypot(x - HEART.x, z - HEART.z) - 11, Math.hypot(x - SUMMIT.x, z - SUMMIT.z) - 7, Math.hypot(x - RING.x, z - RING.z) - 10.5,
   Math.hypot(x - HEAD.x, z - HEAD.z) - 5, Math.hypot(x - STORM.x, z - STORM.z) - 14, Math.hypot(x - HOLLOW.x, z - HOLLOW.z) - 9,
+  Math.hypot(x - CINDER.x, z - CINDER.z) - 55,
   Math.abs(x - BRIDGE.x) < 5 && z > BRIDGE.z0 - 4 && z < BRIDGE.z1 + 4 ? -1 : 99);
 
 export const keepInWorld = (x: number, z: number) => clamp(Math.hypot(x, z) - WORLD_RADIUS, 0, 40);

@@ -26,4 +26,5 @@ await measure('flame and black hole', 'G.choose("ember", true); G.powers.ready.s
 await measure('ruins collapsing', 'G.input.castHeld = false; G.adventure.foes.clear(); G.player.place(new V(-120, 5, 92)); G.camera.snap(G.player.position, 0); G.powers.cast("bolt", { x: 0, z: -1 });');
 await measure('all four powers', 'G.player.place(new V(0, 3, 80)); G.camera.snap(G.player.position, Math.PI); for (const p of ["frost", "surge", "gale", "bolt"]) { G.powers.ready[p] = 1; G.powers.cast(p, { x: 0, z: 1 }); }');
 await measure('grass fire, two winds', 'G.player.place(new V(26, 7, 54)); G.living.ignite(20, 44, 4); G.living.ignite(32, 48, 4); for (let i = 0; i < 300; i++) G.living.step(1 / 60); for (let i = 0; i < 2; i++) { G.powers.ready.gale = 1; G.powers.cast("gale", { x: -0.5, z: -0.85 }); for (let k = 0; k < 90; k++) G.update(1 / 60); }');
+await measure('Scoria at night', 'G.restart(); for (const a of ["altar-ember", "altar-star", "altar-tide"]) G.adventure.journal.solved.add(a); G.sky.hour = 0.82; G.adventure.safe = 1e9; G.player.place(new V(-113, 9, -84)); for (let i = 0; i < 200; i++) G.update(1 / 60); G.input.castHeld = true;');
 await g.close();

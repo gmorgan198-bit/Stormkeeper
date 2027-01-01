@@ -1,8 +1,8 @@
-import { BRIDGE, PLACES, pathAt, terrainHeight } from '../world/layout';
+import { BRIDGE, CINDER, PLACES, lavaAt, pathAt, terrainHeight } from '../world/layout';
 import { clamp, smoothstep } from './math';
 
 /** The stretch of world that the map covers, in metres. */
-const X0 = -152, Z0 = -98, WIDE = 306, DEEP = 212, STEP = 0.6;
+const X0 = -166, Z0 = -138, WIDE = 320, DEEP = 252, STEP = 0.6;
 export const mapSpot = (x: number, z: number) => ({ left: clamp(((x - X0) / WIDE) * 100, 1, 99), top: clamp(((z - Z0) / DEEP) * 100, 1, 99) });
 
 /** The islands from above, drawn once from the same ground you walk on. */
@@ -16,6 +16,7 @@ export function drawMap() {
     else {
       col = h < 1.6 ? [235, 219, 172] : mix(mix([126, 176, 96], [104, 142, 88], smoothstep(3, 12, h)), [158, 156, 150], smoothstep(14, 24, h));
       col = mix(col, [226, 208, 164], pathAt(x, z) * 0.9);
+      if (Math.hypot(x - CINDER.x, z - CINDER.z) < 52) col = lavaAt(x, z) !== null ? [255, 132, 48] : mix(col.map((v) => v * 0.2 + 52), [150, 128, 116], pathAt(x, z) * 0.8);
       // Light from the north-west picks out the slopes.
       const s = clamp((h - terrainHeight(x - 1.4, z - 1.4)) * 0.16, -0.34, 0.3);
       col = col.map((v) => v * (1 + s));

@@ -1,6 +1,6 @@
 # Stormkeeper
 
-A mobile-first 3D game for Android Chrome. Explore three storm-worn islands and clear out
+A mobile-first 3D game for Android Chrome. Explore four storm-worn islands and clear out
 what has settled there, with water, wind, ice, lightning, fire and space.
 
 ```
@@ -16,9 +16,9 @@ See [PLAN.md](PLAN.md) for the design and [PROGRESS.md](PROGRESS.md) for status 
 
 ## How to play
 
-Wander. The bar at the top names somewhere worth going, and tapping it opens the map. There are 11 places to find, 6 camps to
-clear (two with guardians), 9 chests and 64 storm shards. Every 20 shards make your powers stronger, and some chests hold a
-heart. Falling in a fight costs nothing but the walk back. Progress is kept on the device.
+Wander. The bar at the top names somewhere worth going, and tapping it opens the map. There are 13 places to find, 8 camps to
+clear (three with guardians), 11 chests and 76 storm shards. Every 20 shards make your powers stronger, and some chests hold a
+heart. Each time you grow in power, and for each guardian you beat, you choose one of three boons. There are 14 in all. Falling in a fight costs nothing but the walk back. Progress is kept on the device.
 
 Left thumb moves, right thumb looks. At full tilt you skim over the sea. Hold jump to glide.
 
@@ -42,5 +42,10 @@ Left thumb moves, right thumb looks. At full tilt you skim over the sea. Hold ju
 
 Elements mix. Soaked foes take more from lightning, frozen ones shatter under a burst, whirlwinds take up water, frost and fire, and
 a black hole fed with fire ends as a supernova. Hurt a guardian enough and it staggers: that is the time to strike.
+
+A day lasts 12 minutes and ends in a night of stars, fireflies and bolder foes. Rest at the Heartstone, from the map, to skip ahead.
+
+Cinder Isle lies to the north-west. Lava burns, but ice turns it to stone. Wake its three altars, each with the element it is made of,
+to open the Kiln.
 
 On a computer: WASD, mouse drag and space.

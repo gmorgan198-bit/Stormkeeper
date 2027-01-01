@@ -103,7 +103,25 @@ The island defence (milestone 5) is gone, as asked. The beacons, the timer and t
 - **Interface.** Dodge button, six-way wheel, button size, look speed and vibration settings, press and ready animations, a pale trail on
   the guardian's bar, move names shown beside their buttons, and a goal that shrinks to an arrow after a few seconds.
 
+## Light, Cinder Isle and boons
+
+- **Day and night.** Twelve minutes from one sunrise to the next. Sun and moon cast the shadows, and the fog, sea, foam, ice and spray
+  follow them. Night brings stars, a moon, drifting northern lights, fireflies over the grass and brighter lamps, and strays come more often.
+  Resting at the Heartstone skips to nightfall or morning.
+- **Glow** on high quality, from the `postprocessing` library. Lava, lightning, crystals and the creature's markings spill light. It has its own
+  switch, and turns itself off before sharpness is lowered when the frame rate drops.
+- **Cinder Isle.** A volcano with lava that singes and throws you out, and that ice turns into a floor. Three altars answer to fire, space and
+  water, and open the gate to the Kiln.
+- **Cinderlings** run at you and explode, which sets off others close by. Cold puts them out.
+- **Scoria**, the third guardian, swims in the lava, spits, throws itself at you and lies stuck when it misses. Water hurts it most and fire
+  hardly at all. It calls a brood at two thirds and at one third of its health, and makes the floor erupt.
+- **Boons.** Fourteen, offered three at a time. Saves from before this version are owed a choice for each level and guardian already won.
+- Fixed: being carried somewhere by the map or after a fall did not give back the dodge in mid-air.
+
 ## Problems met and what was done
+
+- Three.js shares a compiled shader between materials whose patch code reads the same. Scoria first came out with the purple rim of other
+  foes for that reason. The rim colour is now a value passed in, not text in the shader.
 
 - three-pinata leaves small holes in the caps of cylinders. Each piece is convex, so its surface is rebuilt from the
   convex hull of its points. A test checks that pieces add up to the whole block.
@@ -121,18 +139,20 @@ From `npm run bench`, desktop Chromium with the CPU slowed 4x, game logic and ph
 
 | Scene | Median | 95th percentile | Worst |
 |---|---|---|---|
-| On the island | 2.5 ms | 3.3 ms | 4.9 ms |
-| Storm, giant wave and 12 foes | 2.8 ms | 4.2 ms | 11.8 ms |
-| Water stream at a crowd | 3.2 ms | 4.9 ms | 7.1 ms |
-| Chain lightning | 3.1 ms | 4.3 ms | 6.6 ms |
-| Flame breath and a black hole | 3.0 ms | 5.0 ms | 8.2 ms |
-| Ruins collapsing after a great bolt | 6.9 ms | 10.5 ms | 16.7 ms |
-| The first four great powers at once | 4.2 ms | 6.4 ms | 9.7 ms |
-| Grass fire with two whirlwinds | 3.4 ms | 4.5 ms | 6.7 ms |
+| On the island | 2.6 ms | 3.5 ms | 5.8 ms |
+| Storm, giant wave and 12 foes | 3.1 ms | 4.2 ms | 7.8 ms |
+| Water stream at a crowd | 3.4 ms | 5.0 ms | 30.3 ms |
+| Chain lightning | 3.2 ms | 4.5 ms | 5.9 ms |
+| Flame breath and a black hole | 3.2 ms | 5.0 ms | 8.9 ms |
+| Ruins collapsing after a great bolt | 6.5 ms | 9.1 ms | 15.0 ms |
+| The first four great powers at once | 4.1 ms | 6.2 ms | 11.4 ms |
+| Grass fire with two whirlwinds | 3.2 ms | 4.4 ms | 4.9 ms |
+| Scoria at night | 2.4 ms | 3.0 ms | 4.6 ms |
 
 The speed of the test machine varies from day to day by up to three times, so compare rows with each other, not with older tables.
 
-Drawing, looking across the island: 85 draw calls and 287k triangles on high, 67 and 160k on low. Download: about 1.9 MB
+Drawing, over seven views: 74 to 115 draw calls and 300k to 330k triangles on high, of which the glow is about 15 calls, and 37 to 86
+calls and 171k to 195k triangles on low. That is above the budget set before the fourth island (100 and 300k, 170k on low). Download: about 2 MB
 compressed, most of it the physics engine.
 
 ## Publishing: steps for the repository owner
@@ -148,6 +168,10 @@ compressed, most of it the physics engine.
   browser touch events, but frame rate, GPU time, heat and battery on Android are unknown. The CPU numbers above
   leave out drawing.
 - **GPU driver differences.** Shaders ran on SwiftShader only, not on Adreno, Mali or PowerVR.
+- **What glow costs on a phone's GPU**, and whether switching it off by itself happens at the right moment. Only the switch was tested.
+- **Scoria from start to finish.** Tests check each of its moves, its reach, its weakness, its brood, and that it can be beaten, not a fair fight
+  by a person. The same goes for how boons add up when several are held.
+- **Night on a real screen outdoors.** It was made to be readable, but only judged from screenshots.
 - **Sound.** The code runs without errors, but nobody has listened to it. Volumes and tone are guesses.
 - **Vibration, full screen, Add to Home screen, and Android's edge-swipe back gesture** near the joystick.
 - **Difficulty and balance with a person playing.** Tests check that each foe can hurt and be hurt, that slams can be dodged and that every

@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import { angleDelta, clamp, damp } from './core/math';
 import { RAPIER, groups, rayGroups, type Physics } from './physics';
-import { keepInWorld, terrainHeight } from './world/layout';
+import { lavaAt, keepInWorld, terrainHeight } from './world/layout';
 import type { Living } from './world/living';
 import type { Sea } from './world/sea';
 
@@ -75,7 +75,7 @@ export class Player {
 
   place(p: Vector3) {
     this.cur.copy(p); this.prev.copy(p); this.position.copy(p);
-    this.velocity.set(0, 0, 0); this.impulse.set(0, 0, 0); this.rolling = this.dodgeWait = 0;
+    this.velocity.set(0, 0, 0); this.impulse.set(0, 0, 0); this.rolling = this.dodgeWait = 0; this.airDodge = true;
     this.body.setTranslation(p, true);
   }
 
@@ -205,7 +205,7 @@ export class Player {
       if (gap < (grounded ? 0.35 : 0.02)) {
         if (wasAir) this.events.landed = Math.max(this.events.landed, -v.y);
         p.y = gap < -0.4 ? Math.min(under + FOOT, p.y + 8 * dt) : under + FOOT;
-        this.motion = 'ground'; v.y = -1.5; this.slip = true;
+        this.motion = 'ground'; v.y = -1.5; this.slip = lavaAt(p.x, p.z) === null;
       }
     } else if (this.motion === 'ground') this.slip = this.living.iceAt(p.x, p.z) > 0.6;
     if (v.y > 0 && c.y < move.y * 0.3) v.y = Math.min(v.y, 1);

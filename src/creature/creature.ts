@@ -209,7 +209,7 @@ export class Creature {
 
     this.hurtTime = Math.max(0, this.hurtTime - dt);
     const casting = this.cast ? 1.6 : this.held * 1.2;
-    this.model.uGlow.value = lerp(this.model.uGlow.value, 0.85 + 0.12 * Math.sin(t * 2.2) + env.uStorm.value * 0.4 + casting + (this.hurtTime > 0 ? 2 * Math.abs(Math.sin(t * 40)) : 0), damp(12, dt));
+    this.model.uGlow.value = lerp(this.model.uGlow.value, 0.85 + 0.12 * Math.sin(t * 2.2) + env.uStorm.value * 0.4 + env.uNight.value * 0.45 + casting + (this.hurtTime > 0 ? 2 * Math.abs(Math.sin(t * 40)) : 0), damp(12, dt));
 
     back.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     this.byName.get('neck')!.getWorldPosition(anchor).addScaledVector(back, 0.11);

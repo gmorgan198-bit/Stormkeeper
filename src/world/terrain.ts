@@ -5,13 +5,13 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fbm, lerp, rng, smoothstep } from '../core/math';
 import { RAPIER, type Physics } from '../physics';
-import { HOLLOW, ISLES, MAIN, PINES, SPAN, STORM, TIDE, gridAt, gridX, openGround, pathAt, terrainHeight, terrainNormalY, type Isle } from './layout';
+import { CINDER, HOLLOW, ISLES, MAIN, PINES, SPAN, STORM, TIDE, gridAt, gridX, heatAt, openGround, pathAt, terrainHeight, terrainNormalY, type Isle } from './layout';
 import { LIVING_GLSL } from './living';
 import { env } from './sky';
 
 const C = (hex: number) => new Color(hex);
 const PALETTE = {
-  deep: C(0x2f6f78), wet: C(0xb79a6a), sand: C(0xf0d9a4), grass: C(0x86c95c), lush: C(0x55a85a), dry: C(0xc4cf6c), rock: C(0x9a9080), cliff: C(0x6a6c68), heath: C(0x9aa867), ember: C(0x5d5348),
+  deep: C(0x2f6f78), wet: C(0xb79a6a), sand: C(0xf0d9a4), grass: C(0x86c95c), lush: C(0x55a85a), dry: C(0xc4cf6c), rock: C(0x9a9080), cliff: C(0x6a6c68), heath: C(0x9aa867), ember: C(0x5d5348), basalt: C(0x3b3539), ash: C(0x77696a),
 };
 
 export function colorAt(x: number, y: number, z: number, ny: number, out: Color) {
@@ -24,7 +24,10 @@ export function colorAt(x: number, y: number, z: number, ny: number, out: Color)
   grass.lerp(PALETTE.heath, smoothstep(14, 24, y) * 0.8);
   out.lerp(grass, g);
   out.lerp(PALETTE.ember, 0.85 * smoothstep(17, 8, Math.hypot(x - HOLLOW.x, z - HOLLOW.z) + (n - 0.5) * 9));
-  return out.lerp(n > 0.5 ? PALETTE.rock : PALETTE.cliff, smoothstep(0.86, 0.72, ny));
+  out.lerp(n > 0.5 ? PALETTE.rock : PALETTE.cliff, smoothstep(0.86, 0.72, ny));
+  // Cinder Isle is black sand, ash and basalt from end to end.
+  const ash = smoothstep(54, 46, Math.hypot(x - CINDER.x, z - CINDER.z));
+  return ash > 0 ? out.lerp(tmpC.copy(PALETTE.basalt).lerp(PALETTE.ash, smoothstep(0.35, 0.7, n) * smoothstep(0.75, 0.95, ny)), ash) : out;
 }
 const tmpC = new Color();
 
@@ -37,13 +40,15 @@ function isleGeometry(isle: Isle) {
     const key = j * (w + 1) + i, had = known.get(key);
     if (had !== undefined) return had;
     const x = gridX(i0 + i), z = gridX(j0 + j), y = terrainHeight(x, z), at = pos.length / 3;
-    pos.push(x, y, z); uv.push(x * 0.13, z * 0.13); way.push(pathAt(x, z));
+    pos.push(x, y, z); uv.push(x * 0.13, z * 0.13); way.push(isle === CINDER ? pathAt(x, z) || -heatAt(x, z) : pathAt(x, z));
     colorAt(x, y, z, terrainNormalY(x, z), c); col.push(c.r, c.g, c.b);
     known.set(key, at);
     return at;
   };
   for (let j = 0; j < n; j++) for (let i = 0; i < w; i++) {
     const x = gridX(i0 + i), z = gridX(j0 + j);
+    // Each island draws its own ground only.
+    if (isle !== CINDER && Math.hypot(x - CINDER.x, z - CINDER.z) < 64) continue;
     // The deep sea floor is never seen.
     if (Math.max(terrainHeight(x, z), terrainHeight(x + 2, z + 2), terrainHeight(x + 2, z), terrainHeight(x, z + 2)) < -8.5) continue;
     const a = point(i, j), b = point(i + 1, j), d = point(i, j + 1), e = point(i + 1, j + 1);
@@ -173,8 +178,11 @@ function ground(grain: Texture, ferns: Texture) {
             }
             vec3 earth = mix(vec3(0.50, 0.36, 0.20), vec3(0.64, 0.50, 0.30), fine.a), slab = mix(vec3(0.50, 0.47, 0.41), vec3(0.72, 0.68, 0.58), soft.a + fine.a * 0.3);
             vec3 tread = mix(mix(earth, slab, smoothstep(0.44, 0.36, stone)), earth * 0.55, smoothstep(0.06, 0.0, abs(stone - 0.43)) * 0.6);
+            tread = mix(vec3(dot(tread, vec3(0.16, 0.13, 0.11))), tread, smoothstep(50.0, 56.0, distance(vLand.xz, vec2(${CINDER.x.toFixed(1)}, ${CINDER.z.toFixed(1)}))));
             diffuseColor.rgb = mix(diffuseColor.rgb, tread, way * 0.94);
           }
+          // Rock beside lava glows through its cracks.
+          if (vWay.x < 0.0) { float hot = -vWay.x; vec2 side = vec2(vLand.x - vLand.z + soft.a * 2.0, vLand.y * 1.5 + vLand.x * 0.4); float seam = smoothstep(mix(0.06, 0.035, steep), 0.0, abs(mix(soft.a * 0.6 + fine.a * 0.4, texture2D(uNoise, side * 0.05).a * 0.6 + texture2D(uNoise, side * 0.17).a * 0.4, steep) - 0.5)); ember += vec3(1.5, 0.26, 0.03) * hot * hot * mix(1.0, 0.7 * hot, steep) * (0.08 + seam * 1.1) * (1.0 - 0.9 * livingAt(vLand.xz).r); }
           vec4 living = livingAt(vLand.xz + (soft.rg - 0.5) * 2.2);
           if (living.r + living.g + living.b + living.a > 0.004) {
             float wet = smoothstep(0.05, 0.6, living.g), pool = smoothstep(0.55, 0.9, living.g + (soft.a - 0.5) * 0.9) * smoothstep(0.90, 0.99, normalize(cross(dFdx(vLand), dFdy(vLand))).y);

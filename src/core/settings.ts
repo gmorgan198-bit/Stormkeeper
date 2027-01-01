@@ -1,11 +1,11 @@
 export type Quality = 'high' | 'low';
 
-export interface Settings { quality: Quality; sound: boolean; showFps: boolean; haptics: boolean;
+export interface Settings { quality: Quality; sound: boolean; showFps: boolean; haptics: boolean; glow: boolean;
   /** Size of the buttons, and speed of the view: 1 is normal. */
   size: number; look: number }
 
 const KEY = 'stormkeeper.settings';
-const DEFAULTS: Settings = { quality: 'high', sound: true, showFps: true, haptics: true, size: 1, look: 1 };
+const DEFAULTS: Settings = { quality: 'high', sound: true, showFps: true, haptics: true, glow: true, size: 1, look: 1 };
 
 export interface QualityProfile {
   maxPixelRatio: number; shadows: boolean; waterSegments: number; debris: number; particles: number; grass: number;

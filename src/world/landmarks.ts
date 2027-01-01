@@ -47,6 +47,7 @@ export class Landmarks {
   private lampGlass: MeshLambertMaterial;
   private caps: { mesh: Mesh; at: Vector3; squash: number; speed: number }[] = [];
   private mist = 0;
+  private lampLight = new MeshLambertMaterial({ color: 0x333333, emissive: 0xffb45a, emissiveIntensity: 1.3 });
 
   constructor(scene: Scene, private physics: Physics, private particles: Particles, grain: Texture) {
     const stone = new MeshLambertMaterial({ vertexColors: true, map: grain });
@@ -110,7 +111,7 @@ export class Landmarks {
 
     // Lamps along the ways
     const post = merge([part(new CylinderGeometry(0.07, 0.1, 1.9, 6).translate(0, 0.9, 0), WOOD, 0x5d4128), part(new BoxGeometry(0.5, 0.07, 0.07).translate(0.2, 1.85, 0), WOOD), part(new ConeGeometry(0.17, 0.14, 6).translate(0.38, 1.77, 0), DARK)]);
-    const posts = new InstancedMesh(post, stone, LAMPS.length), glow = new InstancedMesh(new IcosahedronGeometry(0.12, 1).translate(0.38, 1.6, 0), new MeshLambertMaterial({ color: 0x333333, emissive: 0xffc36b, emissiveIntensity: 1.3 }), LAMPS.length);
+    const posts = new InstancedMesh(post, stone, LAMPS.length), glow = new InstancedMesh(new IcosahedronGeometry(0.12, 1).translate(0.38, 1.6, 0), this.lampLight, LAMPS.length);
     LAMPS.forEach(([x, z], i) => { m.compose(v.set(x, terrainHeight(x, z), z), q.setFromAxisAngle(UP, i * 2.1), ONE); posts.setMatrixAt(i, m); glow.setMatrixAt(i, m); physics.fixed(RAPIER.ColliderDesc.cylinder(0.95, 0.1).setTranslation(x, terrainHeight(x, z) + 0.95, z)); });
     posts.castShadow = true; posts.computeBoundingSphere(); glow.computeBoundingSphere(); scene.add(posts, glow);
 
@@ -210,7 +211,7 @@ export class Landmarks {
           vec3 V = normalize(cameraPosition - vW), N = normalize(vN); if (dot(N, V) < 0.0) N = -N;
           float foam = clamp(smoothstep(0.50 - 0.20 * fallen, 0.66, strands) + fallen * 0.25 + smoothstep(0.72, 1.0, abs(vUv.y)) * 0.5, 0.0, 1.0);
           vec3 c = mix(vec3(0.05, 0.42, 0.50), skyColor(reflect(-V, N)), 0.25 + 0.45 * pow(1.0 - max(dot(N, V), 0.0), 3.0));
-          c = mix(c, vec3(0.90, 0.98, 1.0) * (1.0 - uStorm * 0.35), foam) + uFlash * 0.25;
+          c = mix(c * (1.0 - 0.5 * uNight), vec3(0.90, 0.98, 1.0) * (1.0 - uStorm * 0.35) * mix(vec3(1.0), vec3(0.26, 0.36, 0.54), uNight), foam) + uFlash * 0.25;
           // It tears into strands towards the bottom and the edges.
           float body = smoothstep(0.0, 0.05, vUv.x) * smoothstep(1.0, 0.82 - 0.25 * (1.0 - strands), abs(vUv.y)) * mix(1.0, smoothstep(0.34, 0.56, strands + 0.13), fallen * 0.9) * smoothstep(1.0, 0.93, vUv.x);
           gl_FragColor = vec4(c, body * mix(0.72, 0.9, foam));
@@ -228,6 +229,7 @@ export class Landmarks {
 
   update(dt: number, time: number, player: Player, woken: boolean) {
     this.float.position.copy(this.buoy.position); this.float.quaternion.copy(this.buoy.rotation);
+    this.lampLight.emissiveIntensity = 1.3 + 4 * env.uNight.value;
     this.heart.update(dt, time, woken ? 0.8 : 0.35, woken ? 0.22 : 0);
     this.gems.ring.update(dt, time, this.lit.ring, this.lit.ring * 0.5); this.gems.turbine.update(dt, time, this.lit.turbine, this.lit.turbine * 0.5); this.gems.tide.update(dt, time, this.lit.tide, this.lit.tide * 0.5); this.gems.storm.update(dt, time, 0.6);
     this.spin = Math.max(this.lit.turbine ? 4 : 0.35, this.spin * Math.exp(-0.25 * dt));

@@ -16,11 +16,13 @@ guardian construct, and explore a small island chain with water, wind, ice, ligh
 | three | 0.188 | Rendering (WebGL 2) |
 | @dimforge/rapier3d-compat | 0.21 | Physics; inlined WASM, so no hosting quirks on Pages |
 | @dgreenheck/three-pinata | 2.0 | Voronoi fracture, run once at load; pieces become Rapier convex hulls |
+| postprocessing | 6.39 | Glow, vignette and tone mapping on high quality (pmndrs, Zlib licence) |
 | @fontsource/marcellus | 6.0 | Typeface for names (SIL Open Font License) |
 | vite / typescript / vitest | 8 / 7 / 5 | Build, types, unit tests |
 
 Considered and left out:
 
+- **n8ao, three-good-godrays**: more full-screen passes than a phone should carry, and the second does not accept three 0.188.
 - **three-mesh-bvh**: every ray in the game (camera, targeting) hits something Rapier already has a
   collider for, so a second acceleration structure would only cost memory.
 - **three.quarks**: compatible, but one pooled particle draw call covers every effect here at a smaller
@@ -52,11 +54,14 @@ Considered and left out:
 8. Exploring: a larger island with places to find, foes and guardians, streams and bursts, new controls and movement.
    This replaced the island challenge of milestone 5
 9. Fire and space, dodging, fairer guardians, swimming, gliding and running animation, sleeker interface
+10. Day and night with glow, Cinder Isle with its altars and third guardian, and boons
 
 ## Performance budget (mid-range Android)
 
 - Pixel ratio capped at 1.5, with automatic resolution scaling below that
-- Under 100 draw calls and about 300k triangles on high (170k on low), one shadow map, no post-processing
+- About 115 draw calls at most and 330k triangles on high (90 and 195k on low), one shadow map
+- One post-processing chain on high only: glow at half size and below, merged with vignette and tone mapping into a single last pass.
+  It is the first thing switched off when the frame rate drops. Low quality draws straight to the screen
 - Debris: 70 pieces on high, 28 on low, recycled oldest first
 - Low quality: no shadows, coarser water mesh, fewer particles, pixel ratio 1
 

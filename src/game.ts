@@ -4,6 +4,7 @@ import {
 import { FollowCamera } from './core/camera';
 import { errorText, showError } from './core/errors';
 import { FpsMeter } from './core/fps';
+import { Glow } from './core/glow';
 import { Audio } from './core/audio';
 import { Hud } from './core/hud';
 import { Input, type PowerId } from './core/input';
@@ -12,6 +13,7 @@ import { damp, lerp } from './core/math';
 import { ResolutionScaler } from './core/resolution';
 import { PROFILES, loadSettings, saveSettings } from './core/settings';
 import { Adventure } from './game/adventure';
+import { BOONS } from './game/boons';
 import { CAMPS, CHESTS, SHARDS } from './game/journal';
 import { Creature } from './creature/creature';
 import { Physics } from './physics';
@@ -20,14 +22,16 @@ import { Fx } from './powers/fx';
 import { Powers } from './powers/powers';
 import { DODGE, DODGE_WAIT } from './player';
 import { Wings } from './creature/wings';
+import { Cinder } from './world/cinder';
 import { Landmarks } from './world/landmarks';
 import { PLACES, SPAWN, terrainHeight } from './world/layout';
+import { Fireflies } from './world/fireflies';
 import { Floaters } from './world/floaters';
 import { Particles } from './world/particles';
 import { Rain } from './world/rain';
 import { Ruins } from './world/ruins';
 import { Living } from './world/living';
-import { Sky } from './world/sky';
+import { Sky, env } from './world/sky';
 import { Terrain } from './world/terrain';
 import { frostFerns, groundGrain, waterDetail } from './world/textures';
 import { Water } from './world/water';
@@ -59,8 +63,11 @@ export class Game {
   powers!: Powers;
   ruins!: Ruins;
   landmarks!: Landmarks;
+  cinder!: Cinder;
   adventure!: Adventure;
   rain!: Rain;
+  glow!: Glow;
+  fireflies!: Fireflies;
   wings!: Wings;
   audio?: Audio;
   /** Seconds that a heavy blow holds the world still. */
@@ -95,10 +102,14 @@ export class Game {
         const { journal, goal, canTravel } = this.adventure, { position: p, facing } = this.player;
         return {
           places: journal.places, cleared: new Set([...PLACES.map((x) => x.id)].filter((id) => !CAMPS.some((c) => c.id === id) || journal.camps.has(id))), x: p.x, z: p.z, facing, canTravel, goal: goal.kind === 'done' ? null : goal,
+          offer: journal.offer, held: BOONS.filter((b) => journal.boons.has(b.id)), owed: journal.owed, rest: this.adventure.canRest ? (env.uNight.value < 0.5 ? 'Rest until nightfall' : 'Rest until morning') : null,
+          shards: journal.boons.has('lodestone') ? SHARDS.filter((_, i) => !journal.shards.has(i)) : [],
           stats: [['Places', `${journal.places.size} of ${PLACES.length}`], ['Camps cleared', `${journal.camps.size} of ${CAMPS.length}`], ['Chests', `${journal.chests.size} of ${CHESTS.length}`], ['Shards', `${journal.shards.size} of ${SHARDS.length}`], ['Power', `${journal.level}`]],
         };
       },
       travel: (id) => this.adventure.travel(id),
+      take: (id) => this.adventure.choose(id),
+      rest: () => this.adventure.rest(),
     });
     this.input = new Input(canvas, this.hud.stick, this.hud.knob);
     this.hud.input = this.input;
@@ -124,8 +135,11 @@ export class Game {
     this.floaters = new Floaters(this.scene, this.physics, this.waves, this.living, grain);
     this.player = new Player(this.physics, this.waves, this.living, this.spawnPoint());
     this.camera = new FollowCamera(this.physics, this.waves);
+    this.glow = new Glow(this.renderer, this.scene, this.camera.camera);
+    this.fireflies = new Fireflies(this.scene, this.water.uniforms.uShore);
     this.fx = new Fx(this.scene);
     this.landmarks = new Landmarks(this.scene, this.physics, this.particles, grain);
+    this.cinder = new Cinder(this.scene, this.physics, this.particles, grain);
     this.landmarks.onBounce.push((at) => { this.audio?.play('boing', at); this.creature.jump(1); });
     this.creature = new Creature(this.scene); this.wings = new Wings(this.scene);
     this.powers = new Powers(this, { ferns, detail });
@@ -165,10 +179,11 @@ export class Game {
   private warmUp() {
     const hidden: Object3D[] = [];
     this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
-    this.renderer.compile(this.scene, this.camera.camera);
-    this.renderer.render(this.scene, this.camera.camera);
+    this.draw();
     for (const o of hidden) o.visible = false;
   }
+
+  draw() { this.glow.draw(env.uNight.value); }
 
   /** A slow flight around the island while the title shows. */
   private titleView(dt: number) {
@@ -196,6 +211,7 @@ export class Game {
   private applySettings() {
     saveSettings(this.settings); buzz.on = this.settings.haptics; this.input.lookSpeed = this.settings.look;
     this.audio?.enable(this.settings.sound);
+    this.glow.enable(this.settings.glow && this.settings.quality === 'high');
     this.creature.setOutline(this.profile.shadows);
     this.renderer.shadowMap.enabled = this.profile.shadows;
     this.sky.setShadows(this.profile.shadows);
@@ -212,7 +228,7 @@ export class Game {
     const w = innerWidth, h = innerHeight;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.profile.maxPixelRatio) * this.resolution.scale);
     this.renderer.setSize(w, h, false);
-    this.camera?.resize(w, h);
+    this.glow?.resize(w, h); this.camera?.resize(w, h);
   }
 
   private frame(now: number) {
@@ -222,7 +238,11 @@ export class Game {
       const i = this.renderer.info.render;
       this.hud.fps(`${this.fps.fps.toFixed(0)} fps  ${this.fps.worst.toFixed(0)} ms  ${i.calls} draws ${(i.triangles / 1000).toFixed(0)}k tris`);
       if (this.adaptive && this.playing && !this.paused) {
-        if (this.resolution.reading(this.fps.fps)) this.resize();
+        // Glow is the first thing a slow phone gives up, before any sharpness.
+        if (this.resolution.reading(this.fps.fps)) {
+          if (this.glow.on && this.resolution.scale < 1) { this.settings.glow = false; this.hud.refresh(); this.applySettings(); this.hud.toast('Glow is off, to keep things smooth.', 3); }
+          this.resize();
+        }
         if (this.resolution.exhausted && !this.advised && this.settings.quality === 'high') {
           this.advised = true;
           this.hud.toast('Running slowly. The pause menu has a low quality mode.', 5);
@@ -231,7 +251,7 @@ export class Game {
     }
     try {
       if (!this.paused) this.update(Math.min(raw, 0.1));
-      this.renderer.render(this.scene, this.camera.camera);
+      this.draw();
     } catch (e) { showError(errorText(e)); }
   }
 
@@ -253,7 +273,8 @@ export class Game {
     // A great power that is still gathering answers with the quick one instead.
     if (burst && !adventure.fallen && !(burst === 'big' && powers.cast(powers.current, w))) powers.burst();
     this.powers.update(dt);
-    this.player.speedScale = powers.streaming ? 0.72 : 1;
+    this.player.speedScale = (powers.streaming ? 0.72 : 1) * (adventure.journal.boons.has('tailwind') ? 1.17 : 1);
+    if (this.player.rolling > 0 && adventure.journal.boons.has('ghost')) powers.pass(this.player.position, this.stepping);
     this.hud.ability(powers.quick[powers.current], powers.ready[powers.current], this.input.charge, 1 - Math.max(0, this.player.dodgeWait) / DODGE_WAIT);
     this.physics.update(dt);
     this.player.interpolate();
@@ -277,7 +298,7 @@ export class Game {
     this.water.uniforms.uStander.value.set(position.x, position.z, Math.max(0, 1 - Math.max(0, position.y - slope.y - 1) / 4));
     this.water.update(dt, this.physics.displayTime, this.camera.camera.position);
     if (!this.playing) this.titleView(dt);
-    this.rain.update(this.camera.camera.position);
+    this.rain.update(this.camera.camera.position); this.fireflies.update(this.camera.camera.position, this.renderer.domElement.height);
     this.sky.update(dt, this.physics.displayTime, this.player.position, this.camera.camera.position);
   }
 
@@ -287,14 +308,15 @@ export class Game {
     if (!p.dodge(x, z)) return false;
     if (m > 0.2 && p.aim === null) p.facing = Math.atan2(x, z);
     this.creature.dodge(Math.atan2(x, z), m > 0.2 && p.aim === null, from === 'swim'); this.audio?.play(from === 'swim' || from === 'skim' ? 'splash' : 'dodge'); buzz(12);
-    this.trail = DODGE;
+    this.trail = DODGE; this.stepping = this.powers.stepId;
     return true;
   }
   private trail = 0;
+  private stepping = 0;
   /** A blow passed through empty air. Time draws breath, and the element in hand with it. */
   slipped() {
     if (this.focus > 0) return;
-    this.focus = 0.75; this.powers.quick[this.powers.current] = 1; this.powers.ready[this.powers.current] = Math.min(1, this.powers.ready[this.powers.current] + 0.3);
+    this.focus = this.adventure.journal.boons.has('moment') ? 1.5 : 0.75; this.powers.quick[this.powers.current] = 1; this.powers.ready[this.powers.current] = Math.min(1, this.powers.ready[this.powers.current] + 0.3);
     this.audio?.play('slip'); this.hud.flash('Perfect dodge'); buzz(25);
     this.fx.ring(this.player.position, 3.2, 0xffffff, 0.5);
   }

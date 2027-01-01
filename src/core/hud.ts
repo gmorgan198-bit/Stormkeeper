@@ -1,4 +1,5 @@
 import { Vector3, type PerspectiveCamera } from 'three';
+import type { Boon } from '../game/boons';
 import type { Foe } from '../game/foes';
 import { MOVES } from '../powers/powers';
 import type { Input, PowerId } from './input';
@@ -16,7 +17,7 @@ const el = (tag: string, cls: string, parent: HTMLElement, text = '') => {
   return n;
 };
 
-const ICONS: Record<PowerId | 'burst' | 'jump' | 'dodge' | 'lock' | 'menu' | 'map', string> = {
+const ICONS: Record<PowerId | 'burst' | 'jump' | 'dodge' | 'lock' | 'menu' | 'map' | 'body', string> = {
   surge: '<path d="M12 3c3.6 4.6 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.4-6.4 6-11z"/><path d="M9 14.5a3 3 0 0 0 3 3"/>',
   gale: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7a2.5 2.5 0 1 1-2.5 2.5"/>',
   frost: '<path d="M12 2v20M3.5 7l17 10M20.5 7l-17 10M12 6l-2.5-2M12 6l2.5-2M12 18l-2.5 2M12 18l2.5 2"/>',
@@ -28,6 +29,7 @@ const ICONS: Record<PowerId | 'burst' | 'jump' | 'dodge' | 'lock' | 'menu' | 'ma
   jump: '<path d="M5 13l7-7 7 7M5 20l7-7 7 7"/>',
   lock: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="12" r="2.5"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  body: '<path d="M12 2.5l2.4 6.6 7 .3-5.500 4.300 1.900 6.800L12 16.600l-5.800 3.900 1.900-6.800L2.600 9.400l7-.3z"/>',
   map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/>',
 };
 const svg = (id: keyof typeof ICONS) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>`;
@@ -35,7 +37,7 @@ const svg = (id: keyof typeof ICONS) => `<svg viewBox="0 0 24 24" aria-hidden="t
 const PETALS: Record<PowerId, [number, number]> = { surge: [0, -1], bolt: [0.87, -0.5], ember: [0.87, 0.5], frost: [0, 1], star: [-0.87, 0.5], gale: [-0.87, -0.5] };
 
 /** What the menu needs to know when it opens. */
-export interface MapView { places: Set<string>; cleared: Set<string>; x: number; z: number; facing: number; goal: { x: number; z: number } | null; canTravel: boolean; stats: [string, string][] }
+export interface MapView { places: Set<string>; cleared: Set<string>; x: number; z: number; facing: number; goal: { x: number; z: number } | null; canTravel: boolean; stats: [string, string][]; offer: Boon[]; held: Boon[]; owed: number; rest: string | null; shards: { x: number; z: number }[] }
 export interface HudHandlers {
   start(): void;
   pause(open: boolean): void;
@@ -43,6 +45,8 @@ export interface HudHandlers {
   settings(s: Settings): void;
   view(): MapView;
   travel(id: string): boolean;
+  take(id: string): boolean;
+  rest(): boolean;
 }
 
 /** All overlay UI, built from DOM so that text stays sharp at any pixel ratio. */
@@ -85,6 +89,8 @@ export class Hud {
     goal.innerHTML = '<svg viewBox="0 0 24 24" class="needle" aria-hidden="true"><path d="M12 3l6 17-6-4-6 4z"/></svg>';
     e.needle = goal.firstElementChild as HTMLElement; e.goalText = el('span', '', goal); e.goalFar = el('em', '', goal);
     goal.addEventListener('click', () => this.openMenu('map'));
+    const gift = el('button', 'gift', top); e.gift = gift; gift.innerHTML = `${svg('body')}<span>Choose a boon</span>`; gift.hidden = true;
+    gift.addEventListener('click', () => this.openMenu('boons'));
     e.boss = el('div', 'boss', top); e.bossName = el('b', '', e.boss); e.bossBar = el('i', '', el('div', 'track', e.boss)); e.bossGhost = el('u', '', e.bossBar.parentElement!); e.boss.hidden = true;
     e.toast = el('div', 'toast', top); e.toast.setAttribute('role', 'status');
     e.flash = el('div', 'flash', root);
@@ -102,7 +108,7 @@ export class Hud {
 
     const title = (e.title = el('div', 'title', root));
     el('h1', '', title, 'Stormkeeper');
-    el('p', '', title, 'Six elements. Three islands. Something stirring on each of them.');
+    el('p', '', title, 'Six elements. Four islands. Something stirring on each of them.');
     this.play = this.button(title, 'Loading', 'primary', () => on.start()); this.play.disabled = true;
     this.applySettings();
   }
@@ -145,7 +151,7 @@ export class Hud {
     const e = this.e, { settings, on } = this, sheet = (e.menu = el('div', 'sheet', root)), box = el('div', 'box', sheet);
     sheet.hidden = true;
     const head = el('div', 'head', box), tabs = el('div', 'tabs', head), pages: Record<string, HTMLElement> = {};
-    for (const [id, text] of [['map', 'Map'], ['moves', 'Powers'], ['options', 'Settings']] as const) {
+    for (const [id, text] of [['map', 'Map'], ['moves', 'Powers'], ['boons', 'Boons'], ['options', 'Settings']] as const) {
       const t = (e[`tab-${id}`] = el('button', 'tab', tabs, text)); pages[id] = e[`page-${id}`] = el('div', `page ${id}`, box);
       t.addEventListener('click', () => this.turn(id));
     }
@@ -154,6 +160,7 @@ export class Hud {
     this.mapBox = el('div', 'chart', pages.map!);
     const side = el('div', 'side', pages.map!);
     e.stats = el('dl', 'stats', side); e.mapNote = el('p', 'note', side);
+    e.rest = this.button(side, '', '', () => { if (on.rest()) this.closeMenu(); });
 
     for (const id of POWER_IDS) {
       const m = MOVES[id], card = el('section', `move ${id}`, pages.moves!);
@@ -164,6 +171,7 @@ export class Hud {
     el('p', 'note', pages.moves!, 'Dodge just as a blow lands and time slows for you. Hurt a guardian enough and it staggers. Soak a foe and lightning bites deeper. Freeze it solid and a burst will shatter it. Wind sends orbs back. Whirlwinds carry water, frost and fire.');
 
     this.toggle(pages.options!, 'Low quality', () => settings.quality === 'low', (v) => { settings.quality = v ? 'low' : 'high'; });
+    this.toggle(pages.options!, 'Glow', () => settings.glow, (v) => { settings.glow = v; });
     this.toggle(pages.options!, 'Sound', () => settings.sound, (v) => { settings.sound = v; });
     this.toggle(pages.options!, 'Vibration', () => settings.haptics, (v) => { settings.haptics = v; });
     this.slider(pages.options!, 'Button size', [0.8, 1.25], () => settings.size, (v) => { settings.size = v; });
@@ -178,17 +186,32 @@ export class Hud {
       this.closeMenu(); on.startOver();
     }));
   }
-  private turn(id: string) { for (const t of ['map', 'moves', 'options']) { this.e[`tab-${t}`]!.classList.toggle('on', t === id); this.e[`page-${t}`]!.hidden = t !== id; } const a = this.e.again!; a.classList.remove('sure'); a.textContent = 'Start over'; }
+  private turn(id: string) { for (const t of ['map', 'moves', 'boons', 'options']) { this.e[`tab-${t}`]!.classList.toggle('on', t === id); this.e[`page-${t}`]!.hidden = t !== id; } const a = this.e.again!; a.classList.remove('sure'); a.textContent = 'Start over'; }
+
+  /** What you may choose now, and what you already carry. */
+  private gifts(v: MapView) {
+    const page = this.e['page-boons']!; page.replaceChildren();
+    if (v.offer.length) {
+      el('p', 'note', page, v.owed > 1 ? `Choose one. You have ${v.owed} choices to make.` : 'Choose one. The others may come round again.');
+      const row = el('div', 'offers', page);
+      for (const b of v.offer) { const c = el('button', `card ${b.kind}`, row); c.innerHTML = svg(b.kind); el('b', '', c, b.name); el('span', '', c, b.text); c.addEventListener('click', () => { if (!this.on.take(b.id)) return; buzz(20); const next = this.on.view(); if (next.owed) this.gifts(next); else this.closeMenu(); }); }
+    } else el('p', 'note', page, 'Each time you grow in power, and for each guardian you beat, you may choose a boon.');
+    if (v.held.length) { const list = el('div', 'held', page); for (const b of v.held) { const c = el('div', `boon ${b.kind}`, list); c.innerHTML = svg(b.kind); const t = el('p', '', c); el('b', '', t, b.name); t.append(` ${b.text}`); } }
+  }
+  /** There is a choice waiting. */
+  boons(on: boolean) { this.when('gift', on, () => { this.e.gift!.hidden = !on; }); }
 
   private chart() {
     const v = this.on.view(), box = this.mapBox, e = this.e;
+    this.gifts(v); e.rest!.hidden = !v.rest; e.rest!.textContent = v.rest ?? '';
     if (!box.firstChild) box.append(drawMap());
     for (const n of [...box.children].slice(1)) n.remove();
     const put = (cls: string, at: { left: number; top: number }, tag = 'i', text = '') => { const n = el(tag, cls, box, text); n.style.left = `${at.left}%`; n.style.top = `${at.top}%`; return n; };
+    for (const s of v.shards) put('glint', mapSpot(s.x, s.z));
     for (const p of MAP_PLACES) {
       const known = v.places.has(p.id);
       if (!known) { put('spot unknown', p, 'i', '?'); continue; }
-      const b = put(`spot${v.cleared.has(p.id) ? '' : ' danger'}${['sky', 'pines', 'court'].includes(p.id) ? ' above' : ''}`, p, 'button'); el('span', '', b, p.name); b.setAttribute('aria-label', `Travel to ${p.name}`);
+      const b = put(`spot${v.cleared.has(p.id) ? '' : ' danger'}${['sky', 'pines', 'court', 'kiln'].includes(p.id) ? ' above' : ''}`, p, 'button'); el('span', '', b, p.name); b.setAttribute('aria-label', `Travel to ${p.name}`);
       b.addEventListener('click', () => { if (this.on.travel(p.id)) this.closeMenu(); else e.mapNote!.textContent = 'You cannot travel in the middle of a fight.'; });
     }
     if (v.goal) put('mark', mapSpot(v.goal.x, v.goal.z));
@@ -203,10 +226,13 @@ export class Hud {
     b.addEventListener('click', tap);
     return b;
   }
+  /** Settings that the game changed by itself. */
+  refresh() { for (const f of this.shown) f(); }
+  private shown: (() => void)[] = [];
   private toggle(parent: HTMLElement, text: string, get: () => boolean, set: (v: boolean) => void) {
     const label = el('label', 'toggle', parent, text);
     const input = el('input', '', label) as HTMLInputElement;
-    input.type = 'checkbox'; input.checked = get();
+    input.type = 'checkbox'; input.checked = get(); this.shown.push(() => { input.checked = get(); });
     input.addEventListener('change', () => { set(input.checked); this.applySettings(); this.on.settings(this.settings); });
   }
   private slider(parent: HTMLElement, text: string, [lo, hi]: [number, number], get: () => number, set: (v: number) => void) {

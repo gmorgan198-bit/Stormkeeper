@@ -5,15 +5,18 @@ import type { Game } from '../game';
 import { FOOT } from '../player';
 import { buzz } from '../core/touch';
 import { reaches, type Hit, type Mark } from '../powers/powers';
-import { HEART, MAIN, PLACES, STORM, placeOf, terrainHeight } from '../world/layout';
+import { ALTARS, CINDER, CINDER_BEACH, HEART, KILN, MAIN, PLACES, STORM, TOWARDS, lavaAt, placeOf, terrainHeight } from '../world/layout';
 import type { Texture } from 'three';
+import { LIT } from '../world/clock';
+import { WALKABLE } from '../world/living';
+import { env } from '../world/sky';
 import { Finds } from './finds';
 import { Foes, type Foe } from './foes';
-import { CAMPS, CHESTS, CHEST_SHARDS, Journal, type Goal } from './journal';
+import { ALTAR_NAME, CAMPS, CHESTS, CHEST_SHARDS, Journal, type Goal } from './journal';
 
 const KEY = 'stormkeeper.save';
 /** Clear ground to stand on in each place. */
-const ARRIVE: Record<string, [number, number]> = { court: [3.5, 40], ring: [-39, 18.5], hollow: [-25, 45.5], sky: [-12, -37.5], falls: [18, -19], pines: [34, -57], bridge: [50, 24], head: [54, 41], cove: [-62, -18], tide: [123, -52], storm: [-108, 68] };
+const ARRIVE: Record<string, [number, number]> = { court: [3.5, 40], ring: [-39, 18.5], hollow: [-25, 45.5], sky: [-12, -37.5], falls: [18, -19], pines: [34, -57], bridge: [50, 24], head: [54, 41], cove: [-62, -18], tide: [123, -52], storm: [-108, 68], cinder: [CINDER_BEACH.x + 4, CINDER_BEACH.z + 3], kiln: [KILN.x + TOWARDS.x * 7, KILN.z + TOWARDS.z * 7] };
 const HURT_PAUSE = 1.1, PEACE = 6;
 
 /** Walking, finding and fighting: the whole of the game's progress. */
@@ -49,7 +52,9 @@ export class Adventure {
     this.seals = [
       { id: 'ring', kind: 'bolt', mark: { position: l.rods.ring, radius: 1.3 } }, { id: 'turbine', kind: 'gale', mark: { position: l.turbineAt, radius: 2.4 } },
       { id: 'lamp', kind: 'bolt', mark: { position: l.lampAt, radius: 1.5 } }, { id: 'cove', kind: 'surge', mark: { position: spot('cove').clone().setY(spot('cove').y + 0.6), radius: 1.4 } },
+      ...ALTARS.map((a, i) => ({ id: a.id, kind: a.kind, mark: { position: g.cinder.marks[i]!, radius: 1.3 } })),
     ];
+    g.cinder.settle(this.journal.altars.every(Boolean));
     powers.marks = () => this.marks();
     powers.aimables.push(() => this.aimables());
     powers.onHit.push((h) => this.hit(h));
@@ -60,9 +65,9 @@ export class Adventure {
     foes.live = (p) => g.living.charged(p.x, p.z) || terrainHeight(p.x, p.z) < 0;
     foes.smite = (at) => { powers.lightning.smite(at); g.audio?.play('zap', at); };
     foes.strike = (n, from) => this.hurt(n, from);
-    foes.onSound.push((s, at) => { g.audio?.play(s, at); if (s === 'slam') g.camera.shake = Math.max(g.camera.shake, 0.5 - g.player.position.distanceTo(at) * 0.02); });
+    foes.onSound.push((s, at) => { g.audio?.play(s === 'burst' ? 'flare' : s, at); if (s === 'slam') g.camera.shake = Math.max(g.camera.shake, 0.5 - g.player.position.distanceTo(at) * 0.02); });
     foes.onHurt.push((f, _d, big) => { if (big || Math.random() < 0.3) g.audio?.play('hitfoe', f.position); if (big) g.hitStop = Math.max(g.hitStop, 0.045); });
-    foes.onWake.push((f) => { if (f.breed.boss) { g.audio?.play('roar', f.position); hud.banner(f.breed.name, f.kind === 'murkmaw' ? 'Dodge its charge. Jump the rings of fire.' : 'Dodge as the circles fill. Wind returns its orbs.'); } });
+    foes.onWake.push((f) => { if (f.breed.boss) { g.audio?.play('roar', f.position); hud.banner(f.breed.name, f.kind === 'murkmaw' ? 'Dodge its charge. Jump the rings of fire.' : f.kind === 'wyrm' ? 'Make it strike the stone, then hit it while it is stuck. It hates water.' : 'Dodge as the circles fill. Wind returns its orbs.'); } });
     foes.onDaze.push((f) => { g.audio?.play('stagger', f.position); g.hitStop = Math.max(g.hitStop, 0.09); if (f.breed.boss) { this.finds.drop(f.position, 1, 'heal'); hud.toast('Staggered! Strike now', 1.8); } });
     foes.onDeath.push((f) => this.slain(f));
     finds.onShard.push((_, at) => { g.audio?.play('shard', at); g.particles.emit({ at, count: 12, scatter: 3, life: 0.7, size: 0.16, look: 'spark', color: [0.55, 1, 0.95], alpha: 1, glow: 1 }); this.dirty = 1; this.grew(); });
@@ -84,7 +89,7 @@ export class Adventure {
     if (fresh) this.g.hud.lessons();
   }
   startOver() {
-    this.journal = new Journal(); this.known = 1; this.health = this.journal.maxHealth; this.fallen = 0; this.target = null; this.hinted = '';
+    this.journal = new Journal(); this.known = 1; this.health = this.journal.maxHealth; this.fallen = 0; this.target = null; this.hinted = ''; this.finds.restore(); this.g.cinder.settle(false);
     this.foes.clear(); this.foes.calm = false; this.finds.clearMotes(); this.save();
   }
 
@@ -92,8 +97,28 @@ export class Adventure {
     if (this.journal.level <= this.known) return;
     this.known = this.journal.level;
     const { g } = this;
-    g.hud.banner(`Power ${this.journal.level}`, 'Your elements strike harder.'); g.audio?.play('found');
+    g.hud.banner(`Power ${this.journal.level}`, 'Your elements strike harder. Choose a boon.'); g.audio?.play('found');
     g.fx.ring(g.player.position, 6, 0x9af7ff, 0.9); g.sky.flash(0.35);
+  }
+
+  /** Second wind has been used in this fight. */
+  private spared = false;
+  /** Takes one of the boons on offer. */
+  choose(id: string) {
+    const { journal, g } = this;
+    if (!journal.take(id)) return false;
+    if (id === 'heart') this.health = journal.maxHealth;
+    this.save(); g.audio?.play('found'); g.fx.ring(g.player.position, 6, 0xffe9a0, 0.9); g.sky.flash(0.25); g.creature.cheer = true; this.cheer = 1.6;
+    return true;
+  }
+  /** Close enough to the Heartstone, and safe enough, to sleep until the light changes. */
+  get canRest() { const p = this.g.player.position; return this.canTravel && Math.hypot(p.x - HEART.x, p.z - HEART.z) < 14; }
+  rest() {
+    if (!this.canRest) return false;
+    const { g } = this, day = env.uNight.value < 0.5;
+    g.sky.hour = day ? LIT + 0.035 : 0.05; this.health = this.journal.maxHealth; g.audio?.play('found');
+    g.hud.banner(day ? 'Night falls' : 'A new morning', day ? 'The gloom walks more boldly in the dark.' : 'You feel whole again.');
+    return true;
   }
 
   heal(n: number) { this.health = Math.min(this.journal.maxHealth, this.health + n); }
@@ -104,6 +129,7 @@ export class Adventure {
     if (this.fallen > 0 || !g.playing) return false;
     if (g.player.slippery) { g.slipped(); return false; }
     if (this.safe > 0) return false;
+    if (n >= this.health && this.journal.boons.has('wind') && !this.spared) { this.spared = true; n = this.health - 1; g.hud.flash('Second wind'); g.audio?.play('found'); g.fx.ring(g.player.position, 5, 0xfff0c0, 0.7); }
     this.health = Math.max(0, this.health - n); this.safe = HURT_PAUSE; this.sinceHurt = 0;
     const p = g.player;
     p.impulse.add(away.subVectors(p.position, from).setY(0).normalize().multiplyScalar(7 + Math.min(n, 2) * 2));
@@ -131,7 +157,7 @@ export class Adventure {
     const { g, journal } = this;
     if (this.target === f) this.target = null;
     g.audio?.play('pop', f.position);
-    this.finds.drop(f.position, f.breed.boss ? 6 : f.breed.heft > 0.5 ? 2 : this.health < journal.maxHealth && Math.random() < 0.45 ? 1 : 0);
+    this.finds.drop(f.position, (f.breed.boss ? 6 : f.breed.heft > 0.5 ? 2 : this.health < journal.maxHealth && Math.random() < 0.45 ? 1 : 0) || (journal.boons.has('mending') ? 1 : 0));
     if (!f.camp) return;
     if (f.breed.boss) for (const o of this.foes.living()) if (o.camp === f.camp) this.foes.kill(o);
     if (this.foes.count(f.camp) || journal.camps.has(f.camp)) return;
@@ -149,7 +175,11 @@ export class Adventure {
     journal.solved.add(id); this.save();
     g.audio?.play('found'); g.fx.ring(at, 7, 0xffe9a0, 0.8); g.sky.flash(0.3);
     g.particles.emit({ at, count: 50, spread: 0.6, velocity: up, scatter: 5, gravity: 4, life: 1.6, size: 0.2, look: 'spark', color: [1, 0.92, 0.6], alpha: 1, glow: 1 });
-    g.hud.toast('A seal has broken', 2.5);
+    const altar = ALTARS.find((a) => a.id === id);
+    if (!altar) { g.hud.toast('A seal has broken', 2.5); return; }
+    const n = journal.altars.filter(Boolean).length;
+    if (n < ALTARS.length) g.hud.banner(`The altar of ${ALTAR_NAME[altar.kind]} wakes`, `${n} of ${ALTARS.length}`);
+    else { g.hud.banner('The gate of the Kiln opens', 'Something in the lava has heard.'); g.audio?.play('roar', at); g.camera.shake = Math.max(g.camera.shake, 0.6); }
   }
   private hit(h: Hit) {
     for (const s of this.seals) {
@@ -177,7 +207,7 @@ export class Adventure {
   private populate(dt: number) {
     const p = this.g.player.position, { foes, journal } = this;
     for (const c of CAMPS) {
-      if (journal.camps.has(c.id)) continue;
+      if (journal.camps.has(c.id) || (c.id === 'kiln' && !journal.altars.every(Boolean))) continue;
       const at = placeOf(c.id), d = Math.hypot(at.x - p.x, at.z - p.z), n = foes.count(c.id);
       // Never out of thin air in front of you, unless you arrived out of thin air yourself.
       if (!n && d < 72 && (d > 27 || this.arrived)) {
@@ -190,7 +220,7 @@ export class Adventure {
     for (const f of foes.list) if (f.alive && !f.camp && f.position.distanceTo(p) > 70) f.alive = false;
     // Strays wander the main island between the camps.
     if (foes.calm || foes.fighting || (this.roam -= dt) > 0) return;
-    this.roam = 20 + Math.random() * 14;
+    this.roam = (20 + Math.random() * 14) * (1 - 0.45 * env.uNight.value);
     if (Math.hypot(p.x, p.z) > MAIN.r || Math.hypot(p.x - HEART.x, p.z - HEART.z) < 24 || foes.count('') > 2) return;
     const a = Math.random() * 6.28, x = p.x + Math.cos(a) * 25, z = p.z + Math.sin(a) * 25;
     if (terrainHeight(x, z) < 1 || Math.hypot(x - HEART.x, z - HEART.z) < 18) return;
@@ -219,6 +249,10 @@ export class Adventure {
       this.mend += dt * (near ? 3 : this.sinceHurt > PEACE && !foes.fighting ? 0.5 : 0);
       if (this.mend > 1) { this.mend = 0; if (this.health < journal.maxHealth && !this.fallen) { this.heal(1); if (near) g.particles.emit({ at: p, count: 6, spread: 0.6, velocity: up, scatter: 0.8, life: 1, size: 0.18, look: 'spark', color: [0.5, 1, 0.8], alpha: 1, glow: 1 }); } }
     }
+    if (!foes.fighting && this.sinceHurt > PEACE) this.spared = false;
+    g.powers.gifts = journal.boons; foes.brittle = journal.boons.has('brittle'); foes.cinders = journal.boons.has('cinders'); finds.magnet = journal.boons.has('lodestone');
+    this.lava(p); this.altars(p);
+    g.cinder.update(dt, this.clock, p, journal.altars);
     foes.update(dt);
     finds.update(dt, this.clock, p, journal);
     this.chests(p);
@@ -235,13 +269,30 @@ export class Adventure {
 
     const t = this.target;
     if (t && (!t.alive || t.position.distanceTo(p) > 42)) this.target = t.alive || !foes.fighting ? null : this.nearestFoe(20);
-    g.powers.locked = this.target; g.powers.might = journal.might;
+    g.powers.locked = this.target; g.powers.might = journal.might * (g.focus > 0 && journal.boons.has('moment') ? 1.5 : 1); hud.boons(journal.owed > 0 && !foes.fighting && !this.fallen);
     if ((this.look -= dt) < 0) { this.look = 0.4; this.goal = journal.goal(p); this.near = this.nearestFoe(30) ?? this.nearestFoe(14, false); }
     if (this.near && !this.near.alive) this.near = null;
     hud.health(this.health, journal.maxHealth); hud.wealth(journal.wealth, journal.toNext, journal.level);
     hud.goal(this.goal.text); hud.foe(this.target, this.target ?? (this.near && this.near.awake ? this.near : null), !!this.near, foes.boss);
     const goalFar = this.goal.kind === 'done' ? 0 : Math.hypot(this.goal.x - p.x, this.goal.z - p.z);
     hud.point(goalFar > 7 && !foes.fighting ? spot.set(this.goal.x, Math.max(0, terrainHeight(this.goal.x, this.goal.z)) + 3, this.goal.z) : null, goalFar);
+  }
+  /** Lava throws you out again, singed. */
+  private lava(p: Vector3) {
+    const { g } = this, pl = g.player;
+    if (this.fallen || !g.playing || Math.hypot(p.x - CINDER.x, p.z - CINDER.z) > CINDER.r + 4) return;
+    const y = lavaAt(p.x, p.z);
+    if (y === null || p.y - FOOT > y + 0.12 || g.living.iceAt(p.x, p.z) >= WALKABLE) return;
+    this.hurt(1, air.copy(p).addScaledVector(pl.velocity, 0.2));
+    pl.launch(12.5); g.audio?.play('steam', p); g.particles.emit({ at: p, count: 26, spread: 0.4, velocity: fountain, scatter: 4, gravity: 10, life: 0.9, size: 0.8, grow: 0.3, look: 'flame', color: [1, 0.45, 0.1], alpha: 0.95, glow: 0.8 });
+    if (!this.warned) { this.warned = true; g.hud.toast('Ice turns lava to stone.', 4); }
+  }
+  private warned = false;
+  private beside = '';
+  /** A word about each altar, once per visit. */
+  private altars(p: Vector3) {
+    const a = ALTARS.find((x) => !this.journal.solved.has(x.id) && Math.hypot(x.x - p.x, x.z - p.z) < 11);
+    if (a && this.beside !== a.id) { this.beside = a.id; this.g.hud.toast(`An altar of ${ALTAR_NAME[a.kind]} sleeps here. Show it what it is made of.`, 4); } else if (!a) this.beside = '';
   }
   private near: Foe | null = null;
   /** Something the keeper would turn its head for. */

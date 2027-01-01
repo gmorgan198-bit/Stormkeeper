@@ -33,7 +33,7 @@ export async function open({ width = 844, height = 390, quality = 'low', shots =
   /** Stops the live loop, so that only step() moves time. */
   const manual = () => page.evaluate(() => window.game.renderer.setAnimationLoop(null));
   const shot = async (name) => {
-    await page.evaluate(() => { const g = window.game; g.renderer.render(g.scene, g.camera.camera); });
+    await page.evaluate(() => { window.game.draw(); });
     await page.screenshot({ path: `${shots}/${name}.png` });
   };
   const close = async () => { await browser.close(); await server.close(); };

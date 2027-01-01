@@ -71,7 +71,7 @@ export default async function controls({ g, check, state }) {
   await g.shot('menu');
   check('the map opens with the menu', await g.page.locator('.chart canvas').isVisible());
   check('menu pauses', await g.page.evaluate(() => window.game.paused));
-  await g.page.locator('.tab').nth(2).click();
+  await g.page.locator('.tab', { hasText: 'Settings' }).click();
   await g.page.locator('.toggle input').first().click();
   check('quality toggle switches at once', await g.page.evaluate(() => window.game.settings.quality === 'high' && window.game.renderer.shadowMap.enabled));
   await g.page.locator('.toggle input[type=range]').first().fill('1.2');

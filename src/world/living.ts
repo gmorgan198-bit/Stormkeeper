@@ -1,6 +1,6 @@
 import { ClampToEdgeWrapping, DataTexture, LinearFilter, RGBAFormat, Vector3 } from 'three';
 import { clamp, noise2, smoothstep } from '../core/math';
-import { openGround, pathAt, terrainHeight } from './layout';
+import { lavaAt, openGround, pathAt, terrainHeight } from './layout';
 import type { Particles } from './particles';
 import { env } from './sky';
 
@@ -99,7 +99,7 @@ export class Living {
   fireAt(x: number, z: number) { return this.blend(this.fire, x, z); }
   scorchAt(x: number, z: number) { return this.blend(this.char, x, z); }
   /** Top of ice that would carry a body, or null. */
-  footing(x: number, z: number, sea: number) { const i = this.iceAt(x, z); return i < WALKABLE ? null : sea + iceRise(i); }
+  footing(x: number, z: number, sea: number) { const i = this.iceAt(x, z); return i < WALKABLE ? null : (lavaAt(x, z) ?? sea) + iceRise(i); }
   /** Did current just run through this place? */
   charged(x: number, z: number) { const k = this.cell(x, z); return k >= 0 && this.clock - this.shocked[k]! < 1.4; }
 

@@ -19,12 +19,16 @@ export class Finds {
   private gems: InstancedMesh;
   private glow: InstancedMesh;
   private spots: Vector3[];
+  private homes: Vector3[];
+  /** Shards close by come to the keeper. */
+  magnet = false;
   private motes: Mote[] = Array.from({ length: 24 }, () => ({ on: false, p: new Vector3(), v: new Vector3(), age: 0, kind: 'heal' }));
   private lights: InstancedMesh;
   private embers = 0;
 
   constructor(scene: Scene, physics: Physics, private waves: WaveField, private particles: Particles, grain: Texture) {
     this.spots = SHARDS.map((s) => new Vector3(s.x, s.deck ? s.lift + 0.9 + 1.3 * Math.sin(Math.PI * Math.min(1, Math.max(0, (s.z - BRIDGE.z0) / (BRIDGE.z1 - BRIDGE.z0)))) : Math.max(terrainHeight(s.x, s.z), 0) + 1.15 + s.lift, s.z));
+    this.homes = this.spots.map((s) => s.clone());
     this.gems = new InstancedMesh(new OctahedronGeometry(0.3).scale(0.66, 1.25, 0.66), new MeshLambertMaterial({ color: 0x8ff4ec, emissive: 0x2fd6cf, emissiveIntensity: 0.75, flatShading: true }), SHARDS.length);
     this.glow = new InstancedMesh(new SphereGeometry(0.52, 7, 5), new ShaderMaterial({
       transparent: true, depthWrite: false, blending: AdditiveBlending,
@@ -67,12 +71,15 @@ export class Finds {
       m.on = true; m.age = 0; m.kind = kind; m.p.copy(at); m.v.set(Math.cos(a) * 3.5, 6 + Math.random() * 2, Math.sin(a) * 3.5);
     }
   }
+  /** Puts every shard back where it was. */
+  restore() { this.spots.forEach((s, i) => s.copy(this.homes[i]!)); }
   clearMotes() { for (const m of this.motes) m.on = false; }
 
   update(dt: number, time: number, player: Vector3, j: Journal) {
     this.spots.forEach((s, i) => {
       if (j.shards.has(i)) { this.gems.setMatrixAt(i, hidden); this.glow.setMatrixAt(i, hidden); return; }
       const sea = terrainHeight(s.x, s.z) < 0 && !SHARDS[i]!.deck ? this.waves.sample(s.x, s.z).y : 0, d = player.distanceTo(v.set(s.x, s.y + sea + Math.sin(time * 2 + i) * 0.14, s.z));
+      if (this.magnet && d < 12) s.addScaledVector(pull.subVectors(player, v).normalize(), Math.min(d, (16 - d) * 1.1 * dt));
       if (d < 1.9) { j.shards.add(i); for (const f of this.onShard) f(i, v); }
       // Nothing is drawn beyond where it could be seen.
       const k = d > 95 ? 0 : 1;
@@ -108,4 +115,4 @@ export class Finds {
     this.lights.instanceMatrix.needsUpdate = true; if (this.lights.instanceColor) this.lights.instanceColor.needsUpdate = true;
   }
 }
-const hidden = new Matrix4().makeScale(0, 0, 0), m4 = new Matrix4(), q = new Quaternion(), scale = new Vector3(), v = new Vector3(), UP = new Vector3(0, 1, 0), rise = new Vector3(0, 1.9, 0), HEAL = new Color(0.45, 1, 0.6), SPARK = new Color(0.55, 0.95, 1);
+const hidden = new Matrix4().makeScale(0, 0, 0), m4 = new Matrix4(), q = new Quaternion(), scale = new Vector3(), v = new Vector3(), pull = new Vector3(), UP = new Vector3(0, 1, 0), rise = new Vector3(0, 1.9, 0), HEAL = new Color(0.45, 1, 0.6), SPARK = new Color(0.55, 0.95, 1);

@@ -3,6 +3,7 @@ import {
 } from 'three';
 
 const CAP = 1600;
+import { env } from './sky';
 /** dot: soft glow. mist: billowing puff. spark: thin star. drop: crisp bead of water. flame: a licking tongue of fire. */
 export type Look = 'dot' | 'mist' | 'spark' | 'drop' | 'flame';
 const LOOKS: Look[] = ['dot', 'mist', 'spark', 'drop', 'flame'];
@@ -45,11 +46,11 @@ export class Particles {
     g.setAttribute('aColor', this.attrs[2]!); // rgb, alpha
     g.setAttribute('aShape', this.attrs[3]!); // life, size, growth, look * 2 + glow
     const points = new Points(g, new ShaderMaterial({
-      uniforms: { uTime: this.time, uScale: this.scale, uNoise: { value: noise } },
+      uniforms: { uNight: env.uNight, uTime: this.time, uScale: this.scale, uNoise: { value: noise } },
       transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
       vertexShader: `
         attribute vec4 aOrigin; attribute vec4 aMotion; attribute vec4 aColor; attribute vec4 aShape;
-        uniform float uTime; uniform float uScale; varying vec4 vColor; varying vec3 vLook;
+        uniform float uTime; uniform float uScale; uniform float uNight; varying vec4 vColor; varying vec3 vLook;
         void main() {
           float look = floor(aShape.w * 0.5 + 0.001), glow = aShape.w - look * 2.0;
           float seed = fract(aOrigin.w * 7.31 + aMotion.x * 3.7 + aColor.a + aMotion.z * 1.9);
@@ -61,7 +62,8 @@ export class Particles {
           gl_Position = projectionMatrix * mv;
           gl_PointSize = min(260.0, uScale * aShape.y * (1.0 + aShape.z * t) / max(0.3, -mv.z));
           float a = aColor.a * (1.0 - t) * smoothstep(0.0, 0.08, t);
-          vColor = vec4(aColor.rgb * a, a * (1.0 - glow));
+          // Dust and spray go dark with the sky. What shines by itself is brighter than white, for the glow to find.
+          vColor = vec4(aColor.rgb * mix(mix(vec3(1.0), vec3(0.30, 0.38, 0.54), uNight), vec3(1.22), glow) * a, a * (1.0 - glow));
           vLook = vec3(look, seed, t);
         }`,
       fragmentShader: `varying vec4 vColor; varying vec3 vLook; uniform sampler2D uNoise;

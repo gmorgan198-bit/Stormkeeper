@@ -17,7 +17,7 @@ export default async function adventure({ g, check }) {
     await g.page.keyboard.down('f'); await g.step(hold); await g.page.keyboard.up('f');
     check(`the seal at ${id} breaks`, await run((id) => window.A.journal.solved.has(id), id)); await g.shot(`seal-${id}`);
   };
-  check('chests start sealed', await run(() => window.A.finds.boxes.filter((b) => window.A.journal.sealed(b.chest)).length === 8));
+  check('chests start sealed', await run(() => window.A.finds.boxes.filter((b) => window.A.journal.sealed(b.chest)).length === 10));
   await seal('ring', -42, 14, 1, '4', 0.8, Math.PI / 2);
   await seal('cove', -58, -25, 1, '1', 0.8, Math.PI / 2);
   await seal('turbine', -13, -30, 1, '2', 5, 0.2);
@@ -25,7 +25,7 @@ export default async function adventure({ g, check }) {
   await seal('tide', 112, -45, 1, '3', 4, 2.82);
   await run(() => window.put(-46.4, 17)); await g.step(0.8);
   check('an unsealed chest opens when you reach it', await run(() => window.A.journal.chests.has('ring')));
-  await run(() => window.put(21.5, -31)); await g.step(0.8); await g.shot('niche');
+  await run(() => { const c = window.A.finds.boxes.find((b) => b.chest.id === 'falls').at, p = { x: 21.5, z: -31 }; window.put(p.x + (c.x - p.x) * 0.45, p.z + (c.z - p.z) * 0.45); }); await g.step(0.8); await g.shot('niche');
   check('the alcove behind the waterfall holds a heart', await run(() => window.A.journal.chests.has('falls') && window.A.journal.maxHealth === 10));
   check('nothing left a chest out of reach', await run(() => window.A.finds.boxes.every((b) => b.at.y > 0.3)));
 
@@ -54,7 +54,7 @@ export default async function adventure({ g, check }) {
   await g.page.tap('.gear'); await g.shot('map');
   await g.page.locator('.spot[aria-label="Travel to Skyreach"]').click(); await g.step(1);
   check('the map carries you to a place you know', await run(() => !window.game.paused && window.game.player.position.y > 27));
-  for (const id of ['court', 'ring', 'hollow', 'sky', 'falls', 'pines', 'bridge', 'head', 'cove', 'tide', 'storm']) {
+  for (const id of ['court', 'ring', 'hollow', 'sky', 'falls', 'pines', 'bridge', 'head', 'cove', 'tide', 'storm', 'cinder', 'kiln']) {
     const r = await run((id) => { const G = window.game, V = G.player.position.constructor; window.A.foes.clear(); window.A.foes.calm = true; window.A.journal.discover(id); window.A.travel(id); for (let i = 0; i < 40; i++) G.update(1 / 60); const p = G.player; return { motion: p.motion, y: +p.position.y.toFixed(1), d: +Math.hypot(p.position.x - window.A.finds.boxes[0].at.x).toFixed(0), stuck: !!G.physics.ray(p.position.clone().setY(p.position.y + 0.5), new V(0, 1, 0), 1.5, 'solid') }; }, id);
     if (r.motion !== 'ground' || r.stuck) check(`arriving at ${id} is on open ground`, false, JSON.stringify(r));
   }
@@ -66,7 +66,7 @@ export default async function adventure({ g, check }) {
   await g.page.reload(); await g.page.waitForFunction(() => window.game?.playing === false && !document.querySelector('.title .btn')?.disabled, null, { timeout: 120000 });
   check('progress survives closing the page', await run(() => JSON.stringify(window.game.adventure.journal)) === kept);
   await g.page.tap('.title .btn'); await g.manual(); await g.step(0.3);
-  await g.page.tap('.gear'); await g.page.locator('.tab').nth(2).click();
+  await g.page.tap('.gear'); await g.page.locator('.tab', { hasText: 'Settings' }).click();
   await g.page.locator('.btn.quiet').click(); const asked = await text('.btn.quiet'); await g.page.locator('.btn.quiet').click(); await g.step(0.2);
   check('starting over asks first, then clears everything', asked.includes('Erase') && await run(() => window.game.adventure.journal.chests.size === 0 && window.game.adventure.journal.shards.size < 2));
 }

@@ -8,9 +8,10 @@ import type { Player } from '../player';
 import { terrainHeight } from '../world/layout';
 import type { Living } from '../world/living';
 import type { Particles } from '../world/particles';
-import type { Sky } from '../world/sky';
+import { env, type Sky } from '../world/sky';
 import type { Water } from '../world/water';
 import { WaveField, type Surge } from '../world/waves';
+import type { BoonId } from '../game/boons';
 import { Breakers, GATHER } from './breaker';
 import { Chunks } from './chunks';
 import { CREEP, Ice, SHEET_AHEAD } from './ice';
@@ -90,6 +91,8 @@ export class Powers {
   pitch = 0;
   quick: Record<PowerId, number> = { surge: 1, gale: 1, frost: 1, bolt: 1, ember: 1, star: 1 };
   might = 1;
+  /** Boons that change how the elements behave. */
+  gifts: ReadonlySet<BoonId> = new Set();
   locked: Mark | null = null;
   /** Enemies, and other things worth aiming at. */
   marks: () => Iterable<Mark> = () => [];
@@ -320,7 +323,7 @@ export class Powers {
   /** Lightning from the hand that leaps on to whoever stands near. */
   private chain(hand: Vector3, mark: Mark | null) {
     const { particles, living, waves } = this.w, path: Mark[] = mark ? [mark] : [];
-    if (mark) for (let i = 0; i < 2; i++) {
+    if (mark) for (let i = 0; i < (this.gifts.has('longchain') ? 4 : 2); i++) {
       const last = path[path.length - 1]!;
       let next: Mark | null = null, near = 9;
       for (const m of this.marks()) { const d = m.position.distanceTo(last.position); if (!path.includes(m) && d < near) { near = d; next = m; } }
@@ -357,7 +360,7 @@ export class Powers {
     const { player, particles, living, camera, water } = this.w, o = player.position, now = this.w.physics.time, dir = this.w.camera.forward(new Vector3());
     const after = (t: number, run: () => void) => this.later.push({ at: now + t, run });
     switch (id) {
-      case 'surge': after(0.1, () => {
+      case 'surge': for (const wait of this.gifts.has('tides') ? [0.1, 0.55] : [0.1]) after(wait, () => {
         const at = o.clone(), sea = this.seaAt(at.x, at.z);
         this.ripples.fire(at.clone().setY(at.y - 0.9), 7.5, true);
         if (sea !== null) water.shock(at.x, at.z, 10); else living.soak(at.x, at.z, 7, 0.7);
@@ -383,7 +386,9 @@ export class Powers {
       }); break;
       case 'star': {
         const near = [...this.marks()].filter((m) => m.position.distanceTo(o) < 21).sort((a, b) => (a === this.locked ? -99 : a.position.distanceTo(o)) - (b === this.locked ? -99 : b.position.distanceTo(o))).slice(0, 4);
-        this.stars.fire(o, dir, near); break;
+        this.stars.fire(o, dir, near);
+        if (this.gifts.has('starfall')) after(1.3, () => this.stars.fire(o, dir, near));
+        break;
       }
       case 'bolt': {
         const near = [...this.marks()].filter((m) => m.position.distanceTo(o) < 18).sort((a, b) => (a === this.locked ? -99 : a.position.distanceTo(o)) - (b === this.locked ? -99 : b.position.distanceTo(o)));
@@ -422,6 +427,10 @@ export class Powers {
     for (const f of this.onHit) f(hit);
     return hit;
   }
+
+  /** A dodge that strikes. One call to begin it, then one each frame with the same id. */
+  get stepId() { return this.nextId++; }
+  pass(at: Vector3, id: number) { this.emit(this.current, at.clone(), 1.7, UP, 22, -1, false, id, 'burst'); }
 
   /** Throws loose bodies outward. Strengths are velocity changes in m/s. */
   private push(at: Vector3, radius: number, outward: number, upward: number) {
@@ -580,7 +589,7 @@ export class Powers {
   }
 
   update(dt: number) {
-    for (const id of POWER_IDS) { this.ready[id] = Math.min(1, this.ready[id] + dt / COOLDOWN[id]); this.quick[id] = Math.min(1, this.quick[id] + dt / QUICK[id]); }
+    for (const id of POWER_IDS) { this.ready[id] = Math.min(1, this.ready[id] + (dt / COOLDOWN[id]) * (this.gifts.has('breath') ? 1.5 : 1)); this.quick[id] = Math.min(1, this.quick[id] + (dt / QUICK[id]) * (this.gifts.has('hands') ? 1.5 : 1)); }
     this.casts = this.casts.filter((c) => {
       c.age += dt;
       while (c.stages.length && c.age >= c.stages[0]![0]) c.stages.shift()![1]();
@@ -637,6 +646,9 @@ export class Powers {
     if (burn > glow) { this.light.position.copy(this.w.living.blaze).setY(this.w.living.blaze.y + 2.5); this.light.color.setHex(0xff8a3a); } else this.light.color.setHex(0x8fb8ff);
     if (this.phoenix.live) { this.flare = Math.max(this.flare, 0.9); this.flareAt.copy(this.phoenix.at); this.flareColor = 0xff8a3a; }
     if (this.flare * 34 > this.light.intensity) { this.light.intensity = this.flare * 34 * (0.9 + Math.random() * 0.2); this.light.position.copy(this.flareAt); this.light.color.setHex(this.flareColor); }
+    // With nothing else alight, the keeper is its own lantern in the dark.
+    const lantern = env.uNight.value * 9;
+    if (this.light.intensity < lantern) { this.light.intensity = lantern; this.light.position.copy(player.position).setY(player.position.y + 2.2); this.light.color.setHex(0x86c8ff); }
     this.flare *= Math.exp(-4.5 * dt);
   }
 }
