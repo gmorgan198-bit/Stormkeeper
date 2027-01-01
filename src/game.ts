@@ -6,9 +6,9 @@ import { errorText, showError } from './core/errors';
 import { FpsMeter } from './core/fps';
 import { Audio } from './core/audio';
 import { Hud } from './core/hud';
-import { Input, type PowerId } from './core/input';
+import { Input, stepElement, type PowerId } from './core/input';
 import { buzz } from './core/touch';
-import { damp, lerp } from './core/math';
+import { clamp, damp, lerp } from './core/math';
 import { ResolutionScaler } from './core/resolution';
 import { PROFILES, loadSettings, saveSettings } from './core/settings';
 import { Adventure } from './game/adventure';
@@ -195,6 +195,8 @@ export class Game {
 
   private applySettings() {
     saveSettings(this.settings); buzz.on = this.settings.haptics; this.input.lookSpeed = this.settings.look;
+    this.input.invert = this.settings.invert; this.input.stickSense = this.settings.stick;
+    if (this.camera) { this.camera.follow = this.settings.follow; this.camera.zoom = this.settings.distance; }
     this.audio?.enable(this.settings.sound);
     this.creature.setOutline(this.profile.shadows);
     this.renderer.shadowMap.enabled = this.profile.shadows;
@@ -230,6 +232,9 @@ export class Game {
       }
     }
     try {
+      const press = this.input.gamepad(Math.min(raw, 0.1));
+      if (!this.playing) { if (press.confirm || press.menu) this.start(); }
+      else if (press.menu) { if (this.hud.menuOpen) this.hud.closeMenu(); else this.hud.openMenu(); }
       if (!this.paused) this.update(Math.min(raw, 0.1));
       this.renderer.render(this.scene, this.camera.camera);
     } catch (e) { showError(errorText(e)); }
@@ -246,6 +251,10 @@ export class Game {
     this.player.setIntent(w.x, w.z, this.input.takeJump(), this.input.jumpHeld);
     const pick = this.input.takeChoice(), burst = this.input.takeBurst(), { powers, adventure } = this;
     if (pick && pick !== powers.current) this.choose(pick);
+    const step = this.input.takeStep(), pinch = this.input.takePinch();
+    if (step) this.choose(stepElement(powers.current, step));
+    if (pinch !== 1) { this.settings.distance = this.camera.zoom = clamp(this.settings.distance * pinch, 0.7, 1.5); saveSettings(this.settings); }
+    if (this.input.takeRecentre()) this.camera.recentre(this.player.facing);
     if (this.input.takeLock()) adventure.toggleLock();
     if (adventure.fallen) this.player.setIntent(0, 0, false, false);
     if (this.input.wantsDodge && !adventure.fallen && this.tryDodge(w)) this.input.dodged();
