@@ -43,8 +43,8 @@ export default async function boons({ g, check }) {
     G.scene.traverse((o) => { if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh) { if (o.material.isShaderMaterial) shader ??= o; if (o.geometry.type === 'SphereGeometry') ball ??= o; } });
     const black = () => { G.draw(); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, a = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a); let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] + a[i + 1] + a[i + 2] < 6) n++; return n / (w * h); };
     const before = black(), m = new shader.material.constructor({ uniforms: { z: { value: 0 } }, vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform float z; void main() { gl_FragColor = vec4(vec3(z / z), 1.0); }' });
-    const speck = new ball.constructor(ball.geometry, m); m.depthTest = false; speck.renderOrder = 99; speck.scale.setScalar(0.04); speck.frustumCulled = false;
-    speck.position.copy(G.camera.camera.position).add(G.camera.camera.getWorldDirection(G.player.position.clone()).multiplyScalar(6)); G.scene.add(speck);
+    const speck = new ball.constructor(ball.geometry, m); speck.scale.setScalar(0.01 / ball.geometry.parameters.radius); speck.frustumCulled = false;
+    speck.position.copy(G.camera.camera.position).add(G.camera.camera.getWorldDirection(G.player.position.clone()).multiplyScalar(1.2)); G.scene.add(speck);
     const after = black(); G.scene.remove(speck); m.dispose(); return { before, after }; });
   check('a broken pixel does not spread through the glow', dark.after < dark.before + 0.01, JSON.stringify(dark));
   await g.page.locator('.toggle', { hasText: 'Glow' }).locator('input').click();
