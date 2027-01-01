@@ -170,7 +170,20 @@ export class Lightning {
   }
   reset() { this.storms.length = this.loose.length = 0; }
   /** A single arc between two places, for current that other elements carry. */
-  arc(from: Vector3, to: Vector3, width = 0.35, power = 1, life = 0.14, rough = 0.24) { if (this.loose.length < 24) this.loose.push({ path: channel(from, to, rough, 4), until: this.clock + life, width, power }); }
+  arc(from: Vector3, to: Vector3, width = 0.35, power = 1, life = 0.14, rough = 0.24) { if (this.loose.length < 40) this.loose.push({ path: channel(from, to, rough, 4), until: this.clock + life, width, power }); }
+
+  /** A quick bolt out of the sky, with a few forks. */
+  smite(to: Vector3) {
+    const top = v.set(to.x + (Math.random() - 0.5) * 7, to.y + 19, to.z + (Math.random() - 0.5) * 7), trunk = channel(top, to, 0.2), until = this.clock + 0.3;
+    this.loose.push({ path: trunk, until, width: 1, power: 1.7 });
+    for (let i = 0; i < 4; i++) {
+      const a = trunk[Math.floor(trunk.length * (0.25 + Math.random() * 0.55))]!;
+      this.loose.push({ path: channel(a, new Vector3(a.x + (Math.random() - 0.5) * 9, a.y - 2 - Math.random() * 5, a.z + (Math.random() - 0.5) * 9), 0.3, 4), until: until - 0.1, width: 0.45, power: 0.9 });
+    }
+    this.w.particles.emit({ at: to, count: 40, spread: 0.25, velocity: p0.set(0, 5, 0), scatter: 8, gravity: 15, life: 0.8, size: 0.19, look: 'spark', color: [0.75, 0.9, 1], alpha: 1, glow: 1 });
+    this.w.particles.emit({ at: to, count: 7, spread: 0.6, velocity: p0.set(0, 2, 0), scatter: 1.2, life: 1.5, size: 1.1, grow: 1.7, look: 'mist', color: [0.55, 0.57, 0.63], alpha: 0.35 });
+    this.sky.flash(0.55);
+  }
 
   private surface(x: number, z: number) { return Math.max(terrainHeight(x, z), this.w.waves.sample(x, z).y); }
 

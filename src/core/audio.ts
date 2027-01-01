@@ -2,7 +2,8 @@ import type { Vector3 } from 'three';
 import type { Game } from '../game';
 import { clamp, damp, lerp } from './math';
 
-export type Sound = 'surge' | 'gale' | 'frost' | 'bolt' | 'jump' | 'land' | 'splash' | 'stone' | 'pop' | 'bump' | 'lit' | 'horn' | 'crash' | 'win' | 'lose' | 'thunder' | 'strike' | 'restrike' | 'creak' | 'icebreak' | 'steam' | 'ignite' | 'mix' | 'zap';
+export type Sound = 'surge' | 'gale' | 'frost' | 'bolt' | 'jump' | 'land' | 'splash' | 'stone' | 'pop' | 'bump' | 'lit' | 'horn' | 'crash' | 'win' | 'lose' | 'thunder' | 'strike' | 'restrike' | 'creak' | 'icebreak' | 'steam' | 'ignite' | 'mix' | 'zap' | 'splashring' | 'updraft' | 'crystal' | 'hitfoe' | 'hurt' | 'orb' | 'slam' | 'shard' | 'chest' | 'found' | 'boing' | 'select' | 'roar';
+export type Held = 'surge' | 'gale' | 'frost' | 'bolt' | null;
 
 /** Every sound is synthesised: filtered noise for the elements, a few oscillators for the rest. */
 export class Audio {
@@ -24,7 +25,7 @@ export class Audio {
     this.noise = c.createBuffer(1, c.sampleRate * 3, c.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0, b = 0; i < d.length; i++) { b = b * 0.6 + (Math.random() * 2 - 1) * 0.4; d[i] = b; }
-    this.beds = [this.bed('lowpass', 420, 0.6), this.bed('bandpass', 700, 1.4)];
+    this.beds = [this.bed('lowpass', 420, 0.6), this.bed('bandpass', 700, 1.4), this.bed('bandpass', 900, 0.8)];
     void c.resume();
   }
   suspend() { void this.ctx?.suspend(); }
@@ -86,6 +87,19 @@ export class Audio {
       case 'ignite': this.hiss(0, 1.3, 260, 900, 0.5 * k, 'bandpass', 0.8, 0.25); this.hiss(0.2, 2.6, 1500, 700, 0.2 * k, 'bandpass', 1.5, 0.3); break;
       case 'mix': [523.3, 784, 1174.7].forEach((f, i) => this.tone(i * 0.06, 0.8, f, f * 1.01, 0.09, 'triangle')); this.tone(0, 0.7, 70, 140, 0.25, 'sine', 0.05); break;
       case 'zap': this.hiss(0, 0.09, 6500, 2500, 0.35 * k, 'highpass', 0.5, 0.002); this.tone(0, 0.08, 900, 200, 0.08 * k, 'sawtooth', 0.002); break;
+      case 'splashring': this.hiss(0, 0.9, 500, 1900, 0.6, 'bandpass', 0.8, 0.05); this.hiss(0.15, 0.9, 2600, 400, 0.4, 'lowpass', 0.6, 0.05); this.tone(0, 0.3, 90, 50, 0.3); break;
+      case 'updraft': this.hiss(0, 0.8, 300, 1700, 0.6, 'bandpass', 1.8, 0.12); this.tone(0, 0.5, 110, 240, 0.12); break;
+      case 'crystal': this.hiss(0, 0.25, 5000, 1500, 0.3, 'bandpass', 0.8, 0.004); for (let i = 0; i < 12; i++) { const f = 1300 + i * 190 + Math.random() * 400; this.tone(0.06 + i * 0.022, 0.35, f, f * 0.94, 0.06, 'triangle', 0.002); } this.tone(0, 0.3, 170, 60, 0.3); break;
+      case 'hitfoe': this.hiss(0, 0.1, 1500, 400, 0.35 * k, 'bandpass', 0.8, 0.003); this.tone(0, 0.12, 300, 130, 0.16 * k, 'triangle', 0.003); break;
+      case 'hurt': this.tone(0, 0.3, 240, 80, 0.4, 'sawtooth', 0.005); this.hiss(0, 0.2, 900, 200, 0.4, 'lowpass', 0.8, 0.005); break;
+      case 'orb': this.tone(0, 0.45, 190, 420, 0.16 * k, 'sawtooth', 0.05); this.tone(0, 0.45, 95, 210, 0.16 * k); break;
+      case 'slam': this.tone(0, 0.6, 95, 28, 0.8 * k); this.hiss(0, 0.7, 700, 70, 0.8 * k, 'lowpass', 0.8, 0.004); break;
+      case 'shard': { const f = 988 * 2 ** (Math.floor(Math.random() * 3) / 6); this.tone(0, 0.5, f, f, 0.12, 'triangle', 0.003); this.tone(0.07, 0.7, f * 1.5, f * 1.5, 0.1, 'triangle', 0.003); break; }
+      case 'chest': this.hiss(0, 0.5, 300, 900, 0.3, 'bandpass', 1.5, 0.1); [523.3, 659.3, 784, 1046.5, 1318.5].forEach((f, i) => this.tone(0.3 + i * 0.1, 1.3, f, f, 0.13, 'triangle')); break;
+      case 'found': [293.7, 440, 587.3, 740].forEach((f, i) => { this.tone(i * 0.16, 2, f, f, 0.1, 'triangle', 0.05); this.tone(i * 0.16, 2, f * 2, f * 2, 0.03, 'sine', 0.1); }); break;
+      case 'boing': this.tone(0, 0.35, 160, 520, 0.28 * k, 'triangle', 0.005); this.tone(0.04, 0.3, 320, 900, 0.1 * k); break;
+      case 'select': this.tone(0, 0.09, 660, 880, 0.1, 'triangle', 0.003); break;
+      case 'roar': this.tone(0, 1.4, 110, 52, 0.45 * k, 'sawtooth', 0.15); this.tone(0, 1.5, 73, 40, 0.4 * k, 'square', 0.2); this.hiss(0, 1.4, 500, 160, 0.5 * k, 'bandpass', 1.2, 0.2); break;
       case 'thunder': this.hiss(0.5, 3, 260, 50, 0.6, 'lowpass', 0.8, 0.4); break;
       case 'jump': this.hiss(0, 0.2, 700, 1900, 0.16); this.tone(0, 0.16, 260, 480, 0.09); break;
       case 'land': this.tone(0, 0.14, 120, 55, 0.3); this.hiss(0, 0.12, 900, 300, 0.12); break;
@@ -105,13 +119,17 @@ export class Audio {
   update(dt: number, g: Game) {
     this.ear = g.player.position;
     if (!this.ctx || !this.beds.length) return;
-    const s = g.director.challenge.storm, p = g.player, near = clamp(1.25 - Math.max(0, p.position.y) / 14, 0.35, 1), rush = clamp(p.speed / 18, 0, 1);
-    const [sea, wind] = this.beds as [typeof this.beds[0], typeof this.beds[0]];
+    const s = g.weather, p = g.player, near = clamp(1.25 - Math.max(0, p.position.y) / 14, 0.35, 1), rush = clamp(p.speed / 18, 0, 1);
+    const [sea, wind, held] = this.beds as [typeof this.beds[0], typeof this.beds[0], typeof this.beds[0]];
     const swell = 0.75 + 0.25 * Math.sin(g.physics.time * 0.7), k = damp(4, dt);
     const ease = (a: AudioParam, v: number) => { a.value = lerp(a.value, v, k); };
     ease(sea.gain.gain, (0.16 + 0.3 * s) * near * swell + (p.motion === 'skim' ? 0.2 : 0));
     ease(sea.filter.frequency, 380 + 500 * s + (p.motion === 'skim' ? 900 : 0));
     ease(wind.gain.gain, 0.04 + 0.2 * s + 0.14 * rush + (p.motion === 'glide' ? 0.12 : 0));
     ease(wind.filter.frequency, 450 + 450 * s + 500 * rush);
+    // The element being held has a voice of its own for as long as it lasts.
+    const h = g.powers.streaming, flutter = Math.random();
+    held.gain.gain.value = lerp(held.gain.gain.value, h ? { surge: 0.42, gale: 0.5, frost: 0.3, bolt: 0.34 * (0.4 + flutter) }[h] : 0, damp(h ? 16 : 9, dt));
+    if (h) { ease(held.filter.frequency, { surge: 1100, gale: 620, frost: 4200, bolt: 2200 + 3000 * flutter }[h]); ease(held.filter.Q, { surge: 0.5, gale: 1.6, frost: 0.7, bolt: 2.5 }[h]); }
   }
 }

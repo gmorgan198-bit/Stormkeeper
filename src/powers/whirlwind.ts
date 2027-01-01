@@ -2,7 +2,7 @@ import {
   BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Scene, ShaderMaterial, Vector3,
 } from 'three';
 import { clamp, damp, smoothstep } from '../core/math';
-import type { Player } from '../player';
+import { GRAVITY, type Player } from '../player';
 import { terrainHeight } from '../world/layout';
 import { SKY_GLSL, env } from '../world/sky';
 import type { ElementWorld } from './shared';
@@ -247,5 +247,4 @@ export class Whirlwinds {
     });
   }
 }
-const GRAVITY = 27;
 const v = new Vector3(), v2 = new Vector3(), air = new Vector3(), at = new Vector3();

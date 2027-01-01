@@ -1,6 +1,10 @@
 import { Vector3, type PerspectiveCamera } from 'three';
+import type { Foe } from '../game/foes';
+import { MOVES } from '../powers/powers';
+import type { Input, PowerId } from './input';
+import { POWER_IDS } from './input';
+import { MAP_PLACES, drawMap, mapSpot } from './map';
 import { clamp } from './math';
-import type { PowerId } from './input';
 import type { Settings } from './settings';
 
 const el = (tag: string, cls: string, parent: HTMLElement, text = '') => {
@@ -11,107 +15,182 @@ const el = (tag: string, cls: string, parent: HTMLElement, text = '') => {
   return n;
 };
 
-const ICONS: Record<PowerId, string> = {
-  surge: '<path d="M3 15c3 0 3-2 6-2s3 2 6 2 3-2 6-2M3 20c3 0 3-2 6-2s3 2 6 2 3-2 6-2M4 10c1-5 6-7 10-5 3 1 3 5 0 5-2 0-2-2-1-2.6"/>',
+const ICONS: Record<PowerId | 'burst' | 'jump' | 'lock' | 'menu' | 'map', string> = {
+  surge: '<path d="M12 3c3.6 4.6 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.4-6.4 6-11z"/><path d="M9 14.5a3 3 0 0 0 3 3"/>',
   gale: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7a2.5 2.5 0 1 1-2.5 2.5"/>',
   frost: '<path d="M12 2v20M3.5 7l17 10M20.5 7l-17 10M12 6l-2.5-2M12 6l2.5-2M12 18l-2.5 2M12 18l2.5 2"/>',
   bolt: '<path d="M13 2 5 13h6l-1 9 9-12h-7z"/>',
+  burst: '<path d="M12 2v5M12 17v5M2 12h5M17 12h5M5 5l3.4 3.4M15.6 15.6 19 19M19 5l-3.4 3.4M8.4 15.6 5 19"/><circle cx="12" cy="12" r="2"/>',
+  jump: '<path d="M5 13l7-7 7 7M5 20l7-7 7 7"/>',
+  lock: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="12" r="2.5"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/>',
 };
-const LABEL: Record<PowerId, string> = { surge: 'Surge', gale: 'Gale', frost: 'Frost', bolt: 'Bolt' };
+const svg = (id: keyof typeof ICONS) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>`;
+/** Where each element sits on the wheel, as the way a finger slides to reach it. */
+const PETALS: Record<PowerId, [number, number]> = { surge: [0, -1], bolt: [1, 0], frost: [0, 1], gale: [-1, 0] };
 
+/** What the menu needs to know when it opens. */
+export interface MapView { places: Set<string>; cleared: Set<string>; x: number; z: number; facing: number; goal: { x: number; z: number } | null; canTravel: boolean; stats: [string, string][] }
 export interface HudHandlers {
-  power(id: PowerId): void;
-  jump(down: boolean): void;
   start(): void;
   pause(open: boolean): void;
-  restart(): void;
+  startOver(): void;
   settings(s: Settings): void;
+  view(): MapView;
+  travel(id: string): boolean;
 }
 
 /** All overlay UI, built from DOM so that text stays sharp at any pixel ratio. */
 export class Hud {
-  root: HTMLElement;
   stick: HTMLElement;
   knob: HTMLElement;
-  private fpsEl: HTMLElement;
-  private title: HTMLElement;
-  private menu: HTMLElement;
-  private play: HTMLButtonElement;
-  private powerEls = new Map<PowerId, HTMLElement>();
-  private goalEl: HTMLElement;
-  private toastEl: HTMLElement;
-  private heartEl: HTMLElement;
-  private endEl: HTMLElement;
-  private beaconEls = new Map<string, HTMLElement>();
-  private markers = new Map<string, { el: HTMLElement; text: HTMLElement; icon: string }>();
-  private toastTimer = 0;
-  private clearTop = 150;
-  private markerLayer: HTMLElement;
+  /** The wheel is open; the world slows down for it. */
+  choosing = false;
   camera: PerspectiveCamera | null = null;
+  input!: Input;
+  private e: Record<string, HTMLElement> = {};
+  private play: HTMLButtonElement;
+  private mapBox!: HTMLElement;
+  private petals = new Map<PowerId, HTMLElement>();
+  private pips: HTMLElement[] = [];
+  private taught = new Set<PowerId>();
+  private queue: [string, number][] = [];
+  private busy = 0;
+  private bannerTimer = 0;
+  private was: Record<string, string | number | boolean> = {};
 
-  constructor(root: HTMLElement, powers: PowerId[], private settings: Settings, private on: HudHandlers) {
-    this.root = root;
+  constructor(readonly root: HTMLElement, private settings: Settings, private on: HudHandlers) {
+    const e = this.e;
     this.stick = el('div', 'stick', root);
     this.knob = el('div', 'knob', this.stick);
-    const hint = el('div', 'stick-hint', root);
-    el('span', '', hint);
+    el('span', '', el('div', 'stick-hint', root));
+    e.veil = el('div', 'veil', root);
 
-    const pad = el('div', 'pad', root);
-    for (const id of powers) {
-      const b = el('button', `power ${id}`, pad);
-      b.setAttribute('aria-label', LABEL[id]);
-      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg><i></i><b>${LABEL[id]}</b>`;
-      b.addEventListener('pointerdown', (e) => { e.preventDefault(); on.power(id); });
-      this.powerEls.set(id, b);
-    }
-    const jump = el('button', 'jump', pad, 'Jump');
-    jump.addEventListener('pointerdown', (e) => { e.preventDefault(); jump.setPointerCapture?.(e.pointerId); on.jump(true); jump.classList.add('down'); });
-    for (const t of ['pointerup', 'pointercancel']) jump.addEventListener(t, () => { on.jump(false); jump.classList.remove('down'); });
+    // Top left: how you are
+    const vitals = el('div', 'vitals', root);
+    e.hearts = el('div', 'hearts', vitals); e.hearts.setAttribute('role', 'img');
+    const purse = el('div', 'purse', vitals);
+    purse.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l6 10-6 10-6-10z"/></svg>';
+    e.shards = el('b', '', purse, '0'); e.level = el('span', '', purse, 'Power 1'); e.bar = el('i', '', purse);
+    e.fps = el('div', 'fps', root);
 
-    this.fpsEl = el('div', 'fps', root);
-    const gear = el('button', 'gear', root, 'II');
-    gear.setAttribute('aria-label', 'Pause and settings');
-    gear.addEventListener('click', () => this.openMenu());
+    // Top middle: where you are going, or who you are fighting
+    const top = el('div', 'top', root);
+    const goal = el('button', 'goal', top); e.goal = goal;
+    goal.innerHTML = '<svg viewBox="0 0 24 24" class="needle" aria-hidden="true"><path d="M12 3l6 17-6-4-6 4z"/></svg>';
+    e.needle = goal.firstElementChild as HTMLElement; e.goalText = el('span', '', goal); e.goalFar = el('em', '', goal);
+    goal.addEventListener('click', () => this.openMenu('map'));
+    e.boss = el('div', 'boss', top); e.bossName = el('b', '', e.boss); e.bossBar = el('i', '', el('div', 'track', e.boss)); e.boss.hidden = true;
+    e.toast = el('div', 'toast', top); e.toast.setAttribute('role', 'status');
+    e.banner = el('div', 'banner', root); e.bannerName = el('b', '', e.banner); e.bannerNote = el('span', '', e.banner);
 
-    const status = el('div', 'status', root);
-    const bar = el('div', 'heart', status);
-    bar.setAttribute('aria-label', 'Heartstone');
-    this.heartEl = el('i', '', bar);
-    el('span', '', bar, 'Heartstone');
-    const row = el('div', 'beacons', status);
-    for (const id of ['storm', 'tide', 'wind']) this.beaconEls.set(id, el('i', id, row));
-    this.goalEl = el('div', 'goal', status);
-    this.toastEl = el('div', 'toast', status);
-    this.toastEl.setAttribute('role', 'status');
-    this.markerLayer = el('div', 'markers', root);
-    this.endEl = el('div', 'sheet end', root);
-    this.endEl.hidden = true;
+    const gear = el('button', 'gear', root); gear.innerHTML = svg('menu'); gear.setAttribute('aria-label', 'Menu');
+    gear.addEventListener('click', () => this.openMenu('map'));
 
-    this.menu = el('div', 'sheet', root);
-    this.menu.hidden = true;
-    const box = el('div', 'box', this.menu);
-    el('h2', '', box, 'Paused');
-    this.toggle(box, 'Low quality', () => settings.quality === 'low', (v) => { settings.quality = v ? 'low' : 'high'; });
-    this.toggle(box, 'Sound', () => settings.sound, (v) => { settings.sound = v; });
-    this.toggle(box, 'Show FPS', () => settings.showFps, (v) => { settings.showFps = v; });
-    this.button(box, 'Resume', 'primary', () => this.closeMenu());
-    this.button(box, 'Restart', '', () => { this.closeMenu(); on.restart(); });
-    this.button(box, 'Full screen', '', () => {
-      if (document.fullscreenElement) void document.exitFullscreen();
-      else document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
-    });
+    e.pin = el('div', 'pin', root); e.pin.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 9-8 9-8-9z"/></svg>';
+    e.tag = el('div', 'tag', root); e.tagName = el('b', '', e.tag); e.tagBar = el('i', '', el('div', 'track', e.tag)); e.aim = el('div', 'aim', root); e.aim.innerHTML = svg('lock');
+    e.pin.hidden = e.tag.hidden = e.aim.hidden = true;
 
-    this.title = el('div', 'title', root);
-    el('h1', '', this.title, 'Stormkeeper');
-    el('p', '', this.title, 'Water, wind, ice and lightning answer to you.');
-    this.play = this.button(this.title, 'Loading', 'primary', () => on.start()) as HTMLButtonElement;
-    this.play.disabled = true;
-    el('small', '', this.title, 'Left thumb moves. Right thumb looks. Hold jump to glide. Powers mix with each other.');
+    this.controls(root);
+    this.menu(root);
+
+    const title = (e.title = el('div', 'title', root));
+    el('h1', '', title, 'Stormkeeper');
+    el('p', '', title, 'Four elements. Three islands. Something stirring on each of them.');
+    this.play = this.button(title, 'Loading', 'primary', () => on.start()); this.play.disabled = true;
     this.applySettings();
   }
 
+  private controls(root: HTMLElement) {
+    const e = this.e, pad = (e.pad = el('div', 'pad', root)), make = (id: string, label: string, icon: keyof typeof ICONS) => { const b = (e[id] = el('button', id, pad)); b.innerHTML = svg(icon) + (id === 'burst' ? '<i></i>' : ''); b.setAttribute('aria-label', label); return b; };
+    /** Press and release, with any drag in between turning the view. */
+    const press = (b: HTMLElement, go: (down: boolean) => void) => {
+      let id = -1, x = 0, y = 0;
+      b.addEventListener('pointerdown', (ev) => { ev.preventDefault(); if (id >= 0) return; id = ev.pointerId; x = ev.clientX; y = ev.clientY; try { b.setPointerCapture(id); } catch { /* synthetic pointer */ } b.classList.add('down'); go(true); });
+      b.addEventListener('pointermove', (ev) => { if (ev.pointerId !== id) return; this.input.drag(ev.clientX - x, ev.clientY - y); x = ev.clientX; y = ev.clientY; });
+      const up = (ev: PointerEvent) => { if (ev.pointerId !== id) return; id = -1; b.classList.remove('down'); go(false); };
+      for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(t, up);
+    };
+    press(make('cast', 'Hold to pour the element', 'surge'), (d) => this.input.pressCast(d));
+    press(make('burst', 'Tap for a burst, hold for a great power', 'burst'), (d) => this.input.pressBurst(d));
+    press(make('jump', 'Jump. Hold to glide', 'jump'), (d) => this.input.pressJump(d));
+    make('lock', 'Lock on', 'lock').addEventListener('pointerdown', (ev) => { ev.preventDefault(); this.input.pressLock(); });
+
+    // The wheel: press, slide and let go, or tap it open and tap a petal.
+    const pick = make('pick', 'Choose an element', 'surge'), wheel = (e.wheel = el('div', 'wheel', pad));
+    for (const id of POWER_IDS) {
+      const [x, y] = PETALS[id], p = el('button', `petal ${id}`, wheel);
+      p.innerHTML = `${svg(id)}<b>${MOVES[id].name}</b>`; p.style.setProperty('--x', `${x}`); p.style.setProperty('--y', `${y}`);
+      p.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); this.input.choose(id); this.open(false); });
+      this.petals.set(id, p);
+    }
+    let from: { id: number; x: number; y: number; over: PowerId | null; had: boolean } | null = null;
+    const over = (dx: number, dy: number) => (Math.hypot(dx, dy) < 26 ? null : POWER_IDS.reduce((a, b) => (PETALS[b][0] * dx + PETALS[b][1] * dy > PETALS[a][0] * dx + PETALS[a][1] * dy ? b : a)));
+    pick.addEventListener('pointerdown', (ev) => { ev.preventDefault(); if (from) return; from = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, over: null, had: this.choosing }; try { pick.setPointerCapture(ev.pointerId); } catch { /* synthetic pointer */ } this.open(true); });
+    pick.addEventListener('pointermove', (ev) => { if (ev.pointerId !== from?.id) return; from.over = over(ev.clientX - from.x, ev.clientY - from.y); for (const [id, p] of this.petals) p.classList.toggle('over', id === from.over); });
+    const done = (ev: PointerEvent) => { if (ev.pointerId !== from?.id) return; const f = from; from = null; if (f.over) { this.input.choose(f.over); this.open(false); } else if (f.had) this.open(false); };
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) pick.addEventListener(t, done);
+    document.addEventListener('pointerdown', (ev) => { if (this.choosing && !pad.contains(ev.target as Node)) this.open(false); });
+  }
+  private open(on: boolean) { this.choosing = on; this.e.wheel!.classList.toggle('open', on); for (const p of this.petals.values()) p.classList.remove('over'); }
+
+  private menu(root: HTMLElement) {
+    const e = this.e, { settings, on } = this, sheet = (e.menu = el('div', 'sheet', root)), box = el('div', 'box', sheet);
+    sheet.hidden = true;
+    const head = el('div', 'head', box), tabs = el('div', 'tabs', head), pages: Record<string, HTMLElement> = {};
+    for (const [id, text] of [['map', 'Map'], ['moves', 'Powers'], ['options', 'Settings']] as const) {
+      const t = (e[`tab-${id}`] = el('button', 'tab', tabs, text)); pages[id] = e[`page-${id}`] = el('div', `page ${id}`, box);
+      t.addEventListener('click', () => this.turn(id));
+    }
+    this.button(head, 'Resume', 'primary', () => this.closeMenu());
+
+    this.mapBox = el('div', 'chart', pages.map!);
+    const side = el('div', 'side', pages.map!);
+    e.stats = el('dl', 'stats', side); e.mapNote = el('p', 'note', side);
+
+    for (const id of POWER_IDS) {
+      const m = MOVES[id], card = el('section', `move ${id}`, pages.moves!);
+      el('h3', '', card, m.name).insertAdjacentHTML('afterbegin', svg(id));
+      const list = el('dl', '', card);
+      for (const [k, v] of [['Hold', m.hold], ['Burst', m.tap], ['Hold burst', m.big], ['Jump in the air', m.jump]] as const) { el('dt', '', list, k); el('dd', '', list, v); }
+    }
+    el('p', 'note', pages.moves!, 'Soak a foe and lightning bites deeper. Freeze it solid and a burst will shatter it. Wind sends orbs back. Whirlwinds carry water, frost and fire.');
+
+    this.toggle(pages.options!, 'Low quality', () => settings.quality === 'low', (v) => { settings.quality = v ? 'low' : 'high'; });
+    this.toggle(pages.options!, 'Sound', () => settings.sound, (v) => { settings.sound = v; });
+    this.toggle(pages.options!, 'Show FPS', () => settings.showFps, (v) => { settings.showFps = v; });
+    this.button(pages.options!, 'Full screen', '', () => {
+      if (document.fullscreenElement) void document.exitFullscreen();
+      else document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+    });
+    const again = (e.again = this.button(pages.options!, 'Start over', 'quiet', () => {
+      if (!again.classList.contains('sure')) { again.classList.add('sure'); again.textContent = 'Erase everything found?'; return; }
+      this.closeMenu(); on.startOver();
+    }));
+  }
+  private turn(id: string) { for (const t of ['map', 'moves', 'options']) { this.e[`tab-${t}`]!.classList.toggle('on', t === id); this.e[`page-${t}`]!.hidden = t !== id; } const a = this.e.again!; a.classList.remove('sure'); a.textContent = 'Start over'; }
+
+  private chart() {
+    const v = this.on.view(), box = this.mapBox, e = this.e;
+    if (!box.firstChild) box.append(drawMap());
+    for (const n of [...box.children].slice(1)) n.remove();
+    const put = (cls: string, at: { left: number; top: number }, tag = 'i', text = '') => { const n = el(tag, cls, box, text); n.style.left = `${at.left}%`; n.style.top = `${at.top}%`; return n; };
+    for (const p of MAP_PLACES) {
+      const known = v.places.has(p.id);
+      if (!known) { put('spot unknown', p, 'i', '?'); continue; }
+      const b = put(`spot${v.cleared.has(p.id) ? '' : ' danger'}${['sky', 'pines', 'court'].includes(p.id) ? ' above' : ''}`, p, 'button'); el('span', '', b, p.name); b.setAttribute('aria-label', `Travel to ${p.name}`);
+      b.addEventListener('click', () => { if (this.on.travel(p.id)) this.closeMenu(); else e.mapNote!.textContent = 'You cannot travel in the middle of a fight.'; });
+    }
+    if (v.goal) put('mark', mapSpot(v.goal.x, v.goal.z));
+    put('you', mapSpot(v.x, v.z)).style.rotate = `${Math.PI - v.facing}rad`;
+    e.stats!.replaceChildren();
+    for (const [k, t] of v.stats) { el('dt', '', e.stats!, k); el('dd', '', e.stats!, t); }
+    e.mapNote!.textContent = !v.places.size ? 'Places you find will appear here.' : v.canTravel ? 'Tap a place you have found to travel there.' : 'You cannot travel in the middle of a fight.';
+  }
+
   private button(parent: HTMLElement, text: string, cls: string, tap: () => void) {
-    const b = el('button', `btn ${cls}`, parent, text);
+    const b = el('button', `btn ${cls}`, parent, text) as HTMLButtonElement;
     b.addEventListener('click', tap);
     return b;
   }
@@ -121,79 +200,101 @@ export class Hud {
     input.type = 'checkbox'; input.checked = get();
     input.addEventListener('change', () => { set(input.checked); this.applySettings(); this.on.settings(this.settings); });
   }
-  private applySettings() { this.fpsEl.hidden = !this.settings.showFps; }
+  private applySettings() { this.e.fps!.hidden = !this.settings.showFps; }
 
-  openMenu() { if (!this.title.hidden) return; this.menu.hidden = false; this.on.pause(true); }
-  closeMenu() { this.menu.hidden = true; this.on.pause(false); }
+  openMenu(tab = 'map') { if (!this.e.title!.hidden || !this.e.menu!.hidden) return; this.open(false); this.turn(tab); this.chart(); this.e.menu!.hidden = false; this.on.pause(true); }
+  closeMenu() { this.e.menu!.hidden = true; this.on.pause(false); }
 
-  loading(text: string) { this.play.textContent = text; }
   ready() { this.play.textContent = 'Play'; this.play.disabled = false; }
-  hideTitle() { this.title.hidden = true; this.root.classList.add('playing'); this.measure(); }
+  hideTitle() { this.e.title!.hidden = true; this.root.classList.add('playing'); }
+  fps(text: string) { this.e.fps!.textContent = text; }
 
-  fps(text: string) { this.fpsEl.textContent = text; }
-  /** ready: 0 just used, 1 available. */
-  cooldown(id: PowerId, ready: number) {
-    const b = this.powerEls.get(id);
-    if (!b) return;
-    b.style.setProperty('--ready', ready.toFixed(2));
-    b.classList.toggle('waiting', ready < 1);
-  }
+  /** Runs f only when the value differs from last time, so the page is not touched every frame. */
+  private when(key: string, value: string | number | boolean, f: () => void) { if (this.was[key] === value) return; this.was[key] = value; f(); }
 
-  /** Markers stay below whatever the top bar is showing. */
-  private measure() { const r = this.goalEl.parentElement!.getBoundingClientRect(); this.clearTop = r.bottom + 46; }
-  goal(text: string) { if (this.goalEl.textContent === text) return; this.goalEl.textContent = text; this.measure(); }
-  toast(text: string, seconds: number) {
-    this.toastEl.textContent = text;
-    this.toastEl.classList.add('show');
-    clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => { this.toastEl.classList.remove('show'); this.measure(); }, seconds * 1000);
-    this.measure();
+  choose(id: PowerId, quiet = false) {
+    const e = this.e;
+    this.root.dataset.element = id;
+    for (const b of [e.cast!, e.pick!]) b.querySelector('svg')!.outerHTML = svg(id);
+    for (const [p, n] of this.petals) n.classList.toggle('on', p === id);
+    if (quiet || this.taught.has(id)) return;
+    this.taught.add(id);
+    const m = MOVES[id];
+    this.toast(`${m.name}: hold for ${m.hold.toLowerCase()}, tap burst for ${m.tap.toLowerCase()}, hold burst for ${m.big.toLowerCase()}`, 5);
   }
-  heart(value: number, alarm: boolean) {
-    this.heartEl.style.transform = `scaleX(${(value / 100).toFixed(3)})`;
-    this.heartEl.parentElement!.classList.toggle('alarm', alarm);
-  }
-  beacon(id: string, charge: number, lit: boolean) {
-    const e = this.beaconEls.get(id)!;
-    e.style.setProperty('--charge', charge.toFixed(2));
-    e.classList.toggle('lit', lit);
+  /** quick and big: how nearly each is ready. charge: how long burst has been held. */
+  ability(quick: number, big: number, charge: number) {
+    this.when('ability', `${quick.toFixed(2)} ${big.toFixed(2)} ${charge.toFixed(2)}`, () => {
+      const s = this.e.burst!; s.style.setProperty('--quick', quick.toFixed(2)); s.style.setProperty('--big', big.toFixed(2)); s.style.setProperty('--charge', charge.toFixed(2));
+      s.classList.toggle('waiting', quick < 1); s.classList.toggle('great', big >= 1); s.classList.toggle('charging', charge > 0 && big >= 1);
+    });
   }
 
-  /** Points at a place in the world; clings to the screen edge while the place is out of view. */
-  marker(id: string, at: Vector3 | null, from: Vector3, icon?: PowerId) {
-    let m = this.markers.get(id);
-    if (!m) {
-      const e = el('div', `marker ${icon ?? id}`, this.markerLayer), pic = el('div', 'pin', e);
-      pic.innerHTML = icon ? `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg>` : '!';
-      m = { el: e, text: el('span', '', e), icon: icon ?? id };
-      this.markers.set(id, m);
-    }
-    m.el.hidden = !at || !this.camera;
-    if (!at || !this.camera) return;
-    const far = at.distanceTo(from);
+  health(now: number, max: number) {
+    this.when('health', now * 100 + max, () => {
+      const box = this.e.hearts!;
+      for (; this.pips.length < max / 2;) { const p = el('span', '', box); p.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-1.5A5 5 0 0 1 22 8c0 4-3 7-10 13z"/></svg>'; this.pips.push(p); }
+      this.pips.forEach((p, i) => { p.hidden = i >= max / 2; p.style.setProperty('--full', `${clamp(now - i * 2, 0, 2) * 50}%`); });
+      box.classList.toggle('low', now <= 2); box.setAttribute('aria-label', `${now / 2} of ${max / 2} hearts`);
+    });
+  }
+  wealth(n: number, toNext: number, level: number) { this.when('wealth', n * 100 + level, () => { const e = this.e; e.shards!.textContent = `${n}`; e.level!.textContent = `Power ${level}`; e.bar!.style.transform = `scaleX(${toNext.toFixed(2)})`; }); }
+  hurt() { const v = this.e.veil!; v.classList.remove('hurt'); void v.offsetWidth; v.classList.add('hurt'); }
+  fade(on: boolean, text = '') { const v = this.e.veil!; v.classList.toggle('dark', on); if (on) v.dataset.text = text; }
+
+  goal(text: string) { this.when('goal', text, () => { this.e.goalText!.textContent = text; }); }
+  /** Points the needle and the mark in the world at the goal. */
+  point(at: Vector3 | null, far: number) {
+    const e = this.e;
+    this.when('goalFar', at ? Math.round(far) : -1, () => { e.goalFar!.textContent = at ? `${far.toFixed(0)} m` : ''; e.needle!.classList.toggle('off', !at); });
+    const s = at && this.project(at);
+    e.pin!.hidden = !s || s.behind || Math.abs(s.x) > 1 || Math.abs(s.y) > 1 || far < 12;
+    if (!at || !this.camera || !s) return;
+    if (!e.pin!.hidden) e.pin!.style.transform = `translate(${s.px}px, ${s.py}px)`;
+    view.copy(at).applyMatrix4(this.camera.matrixWorldInverse);
+    e.needle!.style.rotate = `${Math.atan2(view.x, -view.z).toFixed(2)}rad`;
+  }
+  private project(at: Vector3) {
+    if (!this.camera) return null;
     view.copy(at).applyMatrix4(this.camera.matrixWorldInverse);
     const behind = view.z > -0.1;
-    if (behind) view.z = -0.1;
     view.applyMatrix4(this.camera.projectionMatrix);
-    let x = view.x, y = view.y;
-    if (behind) { x = Math.sign(x || 1) * 2; y = 0; }
-    const w = innerWidth, h = innerHeight;
-    // Kept clear of the thumb controls and the top bar.
-    const px = clamp((x * 0.5 + 0.5) * w, 44, w - 112), py = clamp((0.5 - y * 0.5) * h, this.clearTop, Math.max(this.clearTop, h * 0.46));
-    m.el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
-    const label = `${far.toFixed(0)} m`;
-    if (m.text.textContent !== label) m.text.textContent = label;
-    m.el.style.opacity = far < 9 ? '0.35' : '1';
+    return { x: view.x, y: view.y, behind, px: Math.round((view.x * 0.5 + 0.5) * innerWidth), py: Math.round((0.5 - view.y * 0.5) * innerHeight) };
+  }
+  /** target: locked on. shown: whose name and health to show. near: whether there is anyone to lock on to. */
+  foe(target: Foe | null, shown: Foe | null, near: boolean, boss: Foe | null) {
+    const e = this.e;
+    this.when('lock', `${!!target} ${near || !!target}`, () => { e.lock!.hidden = !(near || target); e.lock!.classList.toggle('on', !!target); });
+    this.when('boss', boss ? `${boss.kind}${boss.health.toFixed(3)}` : '', () => { e.boss!.hidden = !boss; e.goal!.hidden = !!boss; if (boss) { e.bossName!.textContent = boss.breed.name; e.bossBar!.style.transform = `scaleX(${clamp(boss.health, 0, 1)})`; } });
+    const small = shown && shown !== boss ? shown : null, s = small && this.project(top.copy(small.position).setY(small.position.y + small.radius + 0.5)), seen = !!s && !s.behind && Math.abs(s.x) < 1 && Math.abs(s.y) < 1;
+    e.tag!.hidden = !seen;
+    if (seen && small) { e.tag!.style.transform = `translate(${s!.px}px, ${s!.py}px)`; this.when('tag', `${small.kind}${small.health.toFixed(2)}`, () => { e.tagName!.textContent = small.breed.name; e.tagBar!.style.transform = `scaleX(${clamp(small.health, 0, 1)})`; }); }
+    const a = target && this.project(target.position), on = !!a && !a.behind;
+    e.aim!.hidden = !on;
+    if (on && target && this.camera) { const size = clamp((target.radius * innerHeight * 1.5) / (this.camera.position.distanceTo(target.position) + 1), 34, 190); e.aim!.style.transform = `translate(${a!.px}px, ${a!.py}px) scale(${(size / 48).toFixed(2)})`; }
   }
 
-  result(r: { title: string; lines: string[]; button: string } | null) {
-    this.endEl.hidden = !r;
-    if (!r) return;
-    this.endEl.replaceChildren();
-    const box = el('div', 'box', this.endEl);
-    el('h2', '', box, r.title);
-    for (const l of r.lines) el('p', '', box, l);
-    this.button(box, r.button, 'primary', () => this.on.restart());
+  banner(name: string, note = '') {
+    const e = this.e;
+    e.bannerName!.textContent = name; e.bannerNote!.textContent = note;
+    e.banner!.classList.remove('show'); void e.banner!.offsetWidth; e.banner!.classList.add('show');
+    clearTimeout(this.bannerTimer); this.bannerTimer = window.setTimeout(() => e.banner!.classList.remove('show'), 4200);
+  }
+  toast(text: string, seconds: number) { if (this.queue.length < 5 && !this.queue.some((q) => q[0] === text)) this.queue.push([text, seconds]); if (!this.busy) this.next(); }
+  private next() {
+    const q = this.queue.shift(), t = this.e.toast!;
+    t.classList.toggle('show', !!q); this.busy = 0;
+    if (!q) return;
+    t.textContent = q[0];
+    this.busy = window.setTimeout(() => { t.classList.remove('show'); this.busy = window.setTimeout(() => this.next(), 250); }, q[1] * 1000);
+  }
+  /** Shown once, on a first visit. */
+  lessons() {
+    this.taught.add('surge');
+    this.toast('Left thumb moves. Right thumb looks around.', 4.5);
+    this.toast('Hold the big button to pour water. Slide on it to aim.', 5);
+    this.toast('Tap the star for a quick burst. Hold it for a great power.', 5);
+    this.toast('Press the small drop and slide to change element.', 5);
   }
 }
-const view = new Vector3();
+const view = new Vector3(), top = new Vector3();

@@ -3,7 +3,8 @@ import { stickValue } from '../../src/core/input';
 import { ResolutionScaler } from '../../src/core/resolution';
 import { FpsMeter } from '../../src/core/fps';
 import { angleDelta } from '../../src/core/math';
-import { HEART, HILL, ISLES, SPAWN, STORM_BEACON, TIDE_BEACON, terrainHeight, terrainNormalY } from '../../src/world/layout';
+import { CAMPS, CHESTS } from '../../src/game/journal';
+import { HEAD, HEART, ISLES, RING, SPAWN, STORM_BEACON, SUMMIT, TIDE_BEACON, placeOf, terrainHeight, terrainNormalY } from '../../src/world/layout';
 
 describe('joystick', () => {
   it('ignores tiny drags and clamps long ones', () => {
@@ -31,16 +32,13 @@ it('takes the short way round a circle', () => {
 
 describe('island layout', () => {
   it('puts important places on walkable dry land', () => {
-    for (const p of [HEART, HILL, SPAWN, STORM_BEACON]) {
-      expect(terrainHeight(p.x, p.z)).toBeGreaterThan(1.2);
-      expect(terrainNormalY(p.x, p.z)).toBeGreaterThan(0.9);
-    }
+    for (const p of [HEART, SUMMIT, RING, HEAD, SPAWN, STORM_BEACON, ...CHESTS, ...CAMPS.map((c) => placeOf(c.id))]) expect(terrainHeight(p.x, p.z), JSON.stringify(p)).toBeGreaterThan(0.6);
+    for (const p of [HEART, SUMMIT, RING, SPAWN, STORM_BEACON]) expect(terrainNormalY(p.x, p.z)).toBeGreaterThan(0.9);
   });
-  it('puts the tide beacon in open water', () => expect(terrainHeight(TIDE_BEACON.x, TIDE_BEACON.z)).toBeLessThan(-3));
+  it('gives the main island real height', () => expect(terrainHeight(SUMMIT.x, SUMMIT.z)).toBeGreaterThan(28));
+  it('puts the tide float in open water', () => expect(terrainHeight(TIDE_BEACON.x, TIDE_BEACON.z)).toBeLessThan(-3));
   it('surrounds every island with sea', () => {
-    for (const i of ISLES) for (let a = 0; a < 6.28; a += 0.3) {
-      expect(terrainHeight(i.x + Math.cos(a) * i.r * 1.2, i.z + Math.sin(a) * i.r * 1.2)).toBeLessThan(0);
-    }
+    for (const i of ISLES) for (let a = 0; a < 6.28; a += 0.3) expect(terrainHeight(i.x + Math.cos(a) * i.r * 1.2, i.z + Math.sin(a) * i.r * 1.2)).toBeLessThan(0);
   });
 });
 

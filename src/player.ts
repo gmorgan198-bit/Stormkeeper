@@ -11,7 +11,13 @@ const HALF = 0.55, RADIUS = 0.35;
 /** Body centre to foot sole. */
 export const FOOT = HALF + RADIUS + 0.02;
 const RUN = 13, SKIM = 17, SWIM = 5.2, SKIM_MIN = 6.5;
-const GRAVITY = 27, JUMP = 11.5;
+const JUMP = 9.6, FALL_CAP = 19;
+/** Pull in m/s²: firm on the way up, light around the top, gentle on the way down. */
+export const GRAVITY = 20;
+const DESCENT = 16.5, APEX = 9, CUT = 30;
+
+/** What the second jump does: how high, how hard it throws you forward, and how many you get. */
+export interface AirJump { up: number; dash: number; count: number }
 
 /** Kinematic character: runs, double-jumps, glides, and skims over water at speed. */
 export class Player {
@@ -20,12 +26,15 @@ export class Player {
   facing = Math.PI;
   motion: Motion = 'air';
   /** Set for one frame after the matching event. */
-  events = { jumped: false, landed: 0, splashed: 0 };
+  events = { jumped: 0, landed: 0, splashed: 0 };
   collider: RAPIER.Collider;
   body: RAPIER.RigidBody;
   /** Pushes from powers and waves; fades by itself. */
   impulse = new Vector3();
   speedScale = 1;
+  /** Direction the body holds while it aims, or null to follow the feet. */
+  aim: number | null = null;
+  airJump: AirJump = { up: 1, dash: 0, count: 1 };
   /** Standing on ice: quick, and a little slow to turn or stop. */
   slip = false;
   private control: RAPIER.KinematicCharacterController;
@@ -33,6 +42,8 @@ export class Player {
   private cur = new Vector3();
   private jumps = 0;
   private coyote = 0;
+  /** Rising from something other than a jump, so letting go of the button does not cut it short. */
+  private thrown = false;
   private buffer = 0;
   private lastSea = 0;
   private jumpHeld = false;
@@ -71,7 +82,7 @@ export class Player {
   get speed() { return Math.hypot(this.velocity.x, this.velocity.z); }
   get onWater() { return this.motion === 'skim' || this.motion === 'swim'; }
 
-  launch(up: number) { this.velocity.y = Math.max(this.velocity.y, up); this.motion = 'air'; this.coyote = 0; this.jumps = 1; }
+  launch(up: number) { this.velocity.y = Math.max(this.velocity.y, up); this.motion = 'air'; this.coyote = 0; this.jumps = 1; this.thrown = true; }
 
   private step(dt: number) {
     const v = this.velocity, p = this.cur;
@@ -95,7 +106,7 @@ export class Player {
     if (water) {
       const quick = speed > SKIM_MIN || (wasAir && speed > 4);
       max = quick ? SKIM * this.speedScale : SWIM + 3.5 * this.wish.m; accel = quick ? 30 : 16;
-    } else if (!grounded) accel = 26;
+    } else if (!grounded) accel = 30;
     else if (wading) max *= 0.75;
     if (this.slip) { accel = 34; max *= 1.12; }
     // Squared response gives fine control near the centre of the stick.
@@ -108,11 +119,13 @@ export class Player {
     // Vertical motion
     this.buffer -= dt; this.coyote -= dt;
     if (grounded || water) { this.coyote = 0.12; this.jumps = 0; }
-    if (this.buffer > 0 && (this.coyote > 0 || this.jumps < 2)) {
-      this.jumps = this.coyote > 0 ? 1 : 2;
-      v.y = JUMP * (this.jumps === 2 ? 0.92 : 1) + (water ? Math.max(0, seaRise * 0.5) : 0);
+    if (this.buffer > 0 && (this.coyote > 0 || this.jumps < 1 + this.airJump.count)) {
+      const first = this.coyote > 0;
+      this.jumps = first ? 1 : Math.max(2, this.jumps + 1);
+      v.y = JUMP * (first ? 1 : this.airJump.up) + (water ? Math.max(0, seaRise * 0.5) : 0);
       this.buffer = 0; this.coyote = 0;
-      this.motion = 'air'; this.events.jumped = true;
+      this.motion = 'air'; this.events.jumped = this.jumps; this.thrown = false;
+      if (!first && this.airJump.dash) { const on = this.wish.m > 0.1, a = on ? Math.atan2(this.wish.x, this.wish.z) : this.facing; this.impulse.x += Math.sin(a) * this.airJump.dash; this.impulse.z += Math.cos(a) * this.airJump.dash; }
     } else if (water) {
       const skim = speed > SKIM_MIN;
       if (wasAir) this.events.splashed = Math.max(this.events.splashed, Math.abs(v.y));
@@ -127,9 +140,12 @@ export class Player {
       }
     } else {
       const glide = this.jumpHeld && v.y < -1 && !grounded;
-      v.y -= GRAVITY * dt;
-      if (glide) v.y += (Math.max(v.y, -3.2) - v.y) * damp(14, dt);
-      v.y = Math.max(v.y, -34);
+      const float = this.jumpHeld || this.thrown ? 1 - Math.min(1, Math.abs(v.y) / 3.2) : 0;
+      const pull = v.y > 0 ? (this.jumpHeld || this.thrown ? GRAVITY : CUT) : DESCENT;
+      v.y -= (pull + (APEX - pull) * float) * dt;
+      if (glide) v.y += (Math.max(v.y, -2.7) - v.y) * damp(9, dt);
+      // The fall eases into its limit instead of hitting it.
+      if (v.y < -FALL_CAP) v.y += (-FALL_CAP - v.y) * damp(6, dt);
       if (!grounded) this.motion = glide ? 'glide' : 'air';
     }
 
@@ -172,7 +188,8 @@ export class Player {
     const ground = terrainHeight(p.x, p.z);
     if (p.y < ground - 2 || !Number.isFinite(p.y)) { p.y = ground + 3; v.set(0, 0, 0); }
     this.body.setNextKinematicTranslation(p);
-    if (m > 0.1) this.facing += angleDelta(this.facing, Math.atan2(this.wish.x, this.wish.z)) * damp(14, dt);
+    if (this.aim !== null) this.facing += angleDelta(this.facing, this.aim) * damp(16, dt);
+    else if (m > 0.1) this.facing += angleDelta(this.facing, Math.atan2(this.wish.x, this.wish.z)) * damp(11, dt);
   }
 
   /** Call after physics.update. */

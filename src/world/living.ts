@@ -1,6 +1,6 @@
 import { ClampToEdgeWrapping, DataTexture, LinearFilter, RGBAFormat, Vector3 } from 'three';
 import { clamp, noise2, smoothstep } from '../core/math';
-import { HEART, HILL, terrainHeight } from './layout';
+import { openGround, pathAt, terrainHeight } from './layout';
 import type { Particles } from './particles';
 import { env } from './sky';
 
@@ -59,8 +59,7 @@ export class Living {
     for (let j = 0, k = 0; j < N; j++) for (let i = 0; i < N; i++, k++) {
       const x = this.x(k), z = this.z(k), y = this.height[k] = terrainHeight(x, z);
       if (y < 1.7) continue;
-      const bare = Math.min(Math.hypot(x - HEART.x, z - HEART.z) - 5.5, Math.hypot(x - HILL.x, z - HILL.z) - 6);
-      this.fuel[k] = smoothstep(1.7, 2.6, y) * smoothstep(11, 8, y) * smoothstep(0, 2, bare) * (0.5 + 0.7 * noise2(x * 0.16 + 50, z * 0.16 + 50));
+      this.fuel[k] = smoothstep(1.7, 2.6, y) * smoothstep(26, 20, y) * smoothstep(0, 2, openGround(x, z)) * (1 - pathAt(x, z)) * (0.5 + 0.7 * noise2(x * 0.16 + 50, z * 0.16 + 50));
     }
     this.texture = new DataTexture(this.pixels, N, N, RGBAFormat);
     this.texture.magFilter = this.texture.minFilter = LinearFilter;

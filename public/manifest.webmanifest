@@ -1,7 +1,7 @@
 {
   "name": "Stormkeeper",
   "short_name": "Stormkeeper",
-  "description": "Protect the islands with water, wind, ice and lightning.",
+  "description": "Explore three storm-worn islands with water, wind, ice and lightning.",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",

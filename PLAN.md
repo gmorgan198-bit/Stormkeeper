@@ -1,13 +1,13 @@
 # Stormkeeper: plan
 
 A mobile-first 3D game for Android Chrome. You play the Stormkeeper, a fast, finned, scarf-trailing
-guardian construct, and protect a small island chain with water, wind, ice and lightning.
+guardian construct, and explore a small island chain with water, wind, ice and lightning.
 
 ## Player experience
 
-- Left thumb: floating joystick. Right thumb: drag to look, four power buttons and jump.
+- Left thumb: floating joystick. Right thumb: drag to look, cast, burst, jump, and a wheel for the four elements.
 - Full tilt sprints. At speed the Stormkeeper skims over the sea and can launch off wave crests.
-- One session is about 3-5 minutes: wake three beacons while the storm builds, then face the giant wave.
+- No timer. Find places, clear camps, open chests, beat two guardians. Progress is saved.
 
 ## Stack (versions checked against each other)
 
@@ -16,6 +16,7 @@ guardian construct, and protect a small island chain with water, wind, ice and l
 | three | 0.188 | Rendering (WebGL 2) |
 | @dimforge/rapier3d-compat | 0.21 | Physics; inlined WASM, so no hosting quirks on Pages |
 | @dgreenheck/three-pinata | 2.0 | Voronoi fracture, run once at load; pieces become Rapier convex hulls |
+| @fontsource/marcellus | 6.0 | Typeface for names (SIL Open Font License) |
 | vite / typescript / vitest | 8 / 7 / 5 | Build, types, unit tests |
 
 Considered and left out:
@@ -30,12 +31,14 @@ Considered and left out:
 - `src/world/waves.ts` holds **the** wave function. Its body is written once in a subset valid as both
   GLSL and JavaScript, compiled into the water vertex shader and into the physics sampler.
 - `src/physics.ts` wraps Rapier: fixed 60 Hz steps, interpolation for display, buoyancy sampling.
-- `src/powers/` has four powers. Each acts on a shared set of targets: water, floating bodies, ruins,
-  enemies, beacons.
+- `src/powers/` has four elements, each with a stream, a burst and a great power. All report what they hit in one form, which
+  water, floating bodies, ruins, foes and seals answer in their own way.
 - `src/world/ruins.ts` pre-fractures a few block shapes and draws all blocks and debris in one
   `BatchedMesh`.
 - `src/creature/` builds the creature from code as one skinned mesh with procedural animation.
-- `src/game/` has the challenge state machine, free of rendering so that it can be unit tested.
+- `src/world/layout.ts` holds the shape of the land as one baked height grid, read by drawing, physics, plants, foes and the map.
+- `src/game/journal.ts` has the rules of progress, free of rendering so that they can be unit tested. `adventure.ts` connects them to
+  the world, `foes.ts` has the enemies and `finds.ts` the shards and chests.
 
 ## Milestones
 
@@ -45,11 +48,14 @@ Considered and left out:
 4. Destructible ruins
 5. Animated creature, then the island challenge
 6. Polish and performance, GitHub Pages
+7. Living ground and combinations of powers
+8. Exploring: a larger island with places to find, foes and guardians, streams and bursts, new controls and movement.
+   This replaced the island challenge of milestone 5
 
 ## Performance budget (mid-range Android)
 
 - Pixel ratio capped at 1.5, with automatic resolution scaling below that
-- Under 100 draw calls and about 250k triangles, one shadow map, no post-processing
+- Under 100 draw calls and about 300k triangles on high (170k on low), one shadow map, no post-processing
 - Debris: 70 pieces on high, 28 on low, recycled oldest first
 - Low quality: no shadows, coarser water mesh, fewer particles, pixel ratio 1
 

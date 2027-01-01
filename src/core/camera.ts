@@ -2,7 +2,7 @@ import { PerspectiveCamera, Vector3 } from 'three';
 import type { Physics } from '../physics';
 import { terrainHeight } from '../world/layout';
 import type { Sea } from '../world/sea';
-import { angleDelta, clamp, damp, lerp } from './math';
+import { angleDelta, clamp, damp, lerp, smoothstep } from './math';
 
 /** Third-person camera: drag to look, drifts behind the player when left alone. */
 export class FollowCamera {
@@ -15,6 +15,9 @@ export class FollowCamera {
   private dir = new Vector3();
   private clock = 0;
   private fov = 62;
+  private lift = 8;
+  /** How far the view has stepped aside to show what leaves the hand. */
+  private side = 0;
 
   constructor(private physics: Physics, private sea: Sea) {}
 
@@ -35,24 +38,31 @@ export class FollowCamera {
   /** Horizontal view direction. */
   forward(out: Vector3) { return out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); }
 
-  update(dt: number, target: Vector3, velocity: Vector3, look: { x: number; y: number }, lookIdle: number) {
+  update(dt: number, position: Vector3, velocity: Vector3, look: { x: number; y: number }, lookIdle: number, airborne = false, target: Vector3 | null = null, dip = 0, aiming = false) {
     this.clock += dt;
     this.yaw -= look.x * 0.0052;
     this.pitch = clamp(this.pitch + look.y * 0.0042, -0.35, 1.15);
     const speed = Math.hypot(velocity.x, velocity.z);
-    if (lookIdle > 0.9 && speed > 2) {
+    if (target) {
+      // Keeps what you are fighting ahead, gently enough that a thumb can overrule it.
+      const dx = target.x - position.x, dz = target.z - position.z, d = Math.hypot(dx, dz);
+      if (d > 2 && lookIdle > 0.25) { this.yaw += angleDelta(this.yaw, Math.atan2(-dx, -dz)) * damp(2.8, dt); this.pitch = lerp(this.pitch, clamp(0.3 - (target.y - position.y) / (d + 6), 0, 0.5), damp(1.6, dt)); }
+    } else if (lookIdle > 0.9 && speed > 2) {
       const behind = Math.atan2(-velocity.x, -velocity.z), d = angleDelta(this.yaw, behind);
       // Running at the camera should not spin it, so the pull vanishes near 180 degrees.
       this.yaw += Math.sin(d) * Math.min(1, speed / 12) * 1.5 * dt;
       this.pitch = lerp(this.pitch, 0.24, damp(0.7, dt));
     }
-    this.focus.x = lerp(this.focus.x, target.x, damp(16, dt));
-    this.focus.z = lerp(this.focus.z, target.z, damp(16, dt));
-    this.focus.y = lerp(this.focus.y, target.y + 0.95, damp(8, dt));
+    this.focus.x = lerp(this.focus.x, position.x, damp(16, dt));
+    this.focus.z = lerp(this.focus.z, position.z, damp(16, dt));
+    // In the air the view follows the height lazily, so a hop reads as a hop. A long fall catches it up.
+    const want0 = position.y + 0.95 - Math.max(0, dip) * 0.35, gap = Math.abs(want0 - this.focus.y);
+    this.lift = lerp(this.lift, airborne ? lerp(2.6, 9, smoothstep(1.2, 3.6, gap)) : 7.5, damp(7, dt));
+    this.focus.y = lerp(this.focus.y, want0, damp(this.lift, dt));
 
     const cp = Math.cos(this.pitch);
     this.dir.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
-    const want = 6.6 + speed * 0.09;
+    const want = (target ? 7.8 : 6.8) + speed * 0.09;
     const hit = this.physics.ray(this.focus, this.dir, want + 0.4, 'terrain', 'solid');
     const free = hit === null ? want : Math.max(1.2, hit - 0.35);
     this.distance = free < this.distance ? lerp(this.distance, free, damp(24, dt)) : lerp(this.distance, free, damp(3, dt));
@@ -61,7 +71,10 @@ export class FollowCamera {
     cam.position.copy(this.focus).addScaledVector(this.dir, this.distance);
     const floor = Math.max(terrainHeight(cam.position.x, cam.position.z) + 0.4, this.sea.sample(cam.position.x, cam.position.z).y + 0.7);
     if (cam.position.y < floor) cam.position.y = floor;
-    cam.lookAt(this.focus);
+    this.side = lerp(this.side, aiming ? 1.35 : 0, damp(aiming ? 5 : 3, dt));
+    right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).multiplyScalar(this.side * Math.min(1, this.distance / 5));
+    cam.position.add(right);
+    cam.lookAt(look0.copy(this.focus).add(right));
     this.shake = Math.max(0, this.shake - dt * 1.6);
     if (this.shake > 0) {
       const a = this.shake * this.shake * 0.35, t = this.clock * 38;
@@ -72,3 +85,4 @@ export class FollowCamera {
     if (Math.abs(cam.fov - fov) > 0.02) { cam.fov = lerp(cam.fov, fov, damp(4, dt)); cam.updateProjectionMatrix(); }
   }
 }
+const right = new Vector3(), look0 = new Vector3();

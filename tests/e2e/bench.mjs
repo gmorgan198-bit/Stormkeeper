@@ -19,8 +19,10 @@ const measure = (label, setup) => g.page.evaluate(([label, setup]) => {
 }, [label, setup]).then((r) => console.log(r));
 console.log(`CPU slowed ${slowdown}x`);
 await measure('idle on the island', '');
-await measure('storm, giant wave', 'G.director.challenge.lit.add("tide").add("wind"); G.director.challenge.gale(); G.giantWave(0, 10); for (let i = 0; i < 6; i++) G.director.gloom.spawn(i);');
-await measure('ruins collapsing', 'G.player.place(new V(-84, 5, 60)); G.camera.snap(G.player.position, 0); G.powers.cast("bolt", { x: 0, z: -1 });');
-await measure('all four powers', 'G.player.place(new V(0, 3, 46)); G.camera.snap(G.player.position, Math.PI); for (const p of ["frost", "surge", "gale", "bolt"]) { G.powers.ready[p] = 1; G.powers.cast(p, { x: 0, z: 1 }); }');
-await measure('grass fire, two winds', 'G.player.place(new V(14, 6, 34)); G.living.ignite(8, 24, 4); G.living.ignite(20, 28, 4); for (let i = 0; i < 300; i++) G.living.step(1 / 60); for (let i = 0; i < 2; i++) { G.powers.ready.gale = 1; G.powers.cast("gale", { x: -0.5, z: -0.85 }); for (let k = 0; k < 90; k++) G.update(1 / 60); }');
+await measure('storm, wave, 12 foes', 'G.adventure.fixedWeather = 0.9; G.giantWave(0, 10); G.adventure.safe = 1e9; for (let i = 0; i < 12; i++) G.adventure.foes.spawn(i % 3 ? "wisp" : "hexer", i * 2 - 8, 50);');
+await measure('torrent at a crowd', 'G.adventure.fixedWeather = null; G.choose("surge", true); G.input.castHeld = true;');
+await measure('chain lightning', 'G.choose("bolt", true);');
+await measure('ruins collapsing', 'G.input.castHeld = false; G.adventure.foes.clear(); G.player.place(new V(-120, 5, 92)); G.camera.snap(G.player.position, 0); G.powers.cast("bolt", { x: 0, z: -1 });');
+await measure('all four powers', 'G.player.place(new V(0, 3, 80)); G.camera.snap(G.player.position, Math.PI); for (const p of ["frost", "surge", "gale", "bolt"]) { G.powers.ready[p] = 1; G.powers.cast(p, { x: 0, z: 1 }); }');
+await measure('grass fire, two winds', 'G.player.place(new V(26, 7, 54)); G.living.ignite(20, 44, 4); G.living.ignite(32, 48, 4); for (let i = 0; i < 300; i++) G.living.step(1 / 60); for (let i = 0; i < 2; i++) { G.powers.ready.gale = 1; G.powers.cast("gale", { x: -0.5, z: -0.85 }); for (let k = 0; k < 90; k++) G.update(1 / 60); }');
 await g.close();

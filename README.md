@@ -1,6 +1,7 @@
 # Stormkeeper
 
-A mobile-first 3D game for Android Chrome. Protect the islands with water, wind, ice and lightning.
+A mobile-first 3D game for Android Chrome. Explore three storm-worn islands and clear out
+what has settled there, with water, wind, ice and lightning.
 
 ```
 npm ci
@@ -15,17 +16,27 @@ See [PLAN.md](PLAN.md) for the design and [PROGRESS.md](PROGRESS.md) for status 
 
 ## How to play
 
-Light three beacons, then break the giant wave. Left thumb moves, right thumb looks. At full tilt you skim over the sea.
-Hold jump to glide. Sprint through gloomlings to scatter them.
+Wander. The bar at the top names somewhere worth going, and tapping it opens the map. There are 11 places to find, 6 camps to
+clear (two with guardians), 9 chests and 64 storm shards. Every 20 shards make your powers stronger, and some chests hold a
+heart. Falling in a fight costs nothing but the walk back. Progress is kept on the device.
 
-| Power | Key | Does |
+Left thumb moves, right thumb looks. At full tilt you skim over the sea. Hold jump to glide.
+
+| Control | Key | Does |
 |---|---|---|
-| Surge | 1 | Draws water up around you, then lets it go as a wall that curls and breaks, at sea or over land |
-| Gale | 2 | Lifts you and raises a whirlwind that wanders off, whirling up whatever is loose, sea water included. Step into it to ride it |
-| Frost | 3 | Freezes sea or land ahead of you. Walk on the ice until it opens into floes and melts. Makes stone brittle |
-| Bolt | 4 | Charges for about a second, then strikes a target several times, shatters stone, lights dry grass and spreads through water |
+| Big button, held | F | Pours the element in hand. Slide on the button to aim |
+| Star, tapped | E | A quick burst |
+| Star, held | E, held | The element's great power |
+| Small element button | 1 to 4 | Press and slide to choose an element |
+| Brackets, near a foe | R or Tab | Lock on |
 
-Land and sea stay frozen, wet, burning or scorched for a while, and powers mix: try Gale over water, ice or fire, Bolt at a
-whirlwind, a wave or wet ground, and Surge through ice.
+| Element | Held | Burst | Great power | Second jump |
+|---|---|---|---|---|
+| Water | Torrent: pushes, soaks, puts out fire | Breakwater: a ring of water | Great wave | Geyser |
+| Wind | Gale stream: shoves, and turns orbs around | Updraft: throws you and foes upward | Whirlwind | Skyward |
+| Ice | Frost breath: slows, freezes, makes a road on the sea | Crystal crown | Deep freeze | Ice steps, twice |
+| Lightning | Chain lightning: leaps between foes | Thunderclap: three bolts | Skybreaker | Flash dash |
 
-On a computer: WASD, mouse drag, space, and 1 to 4.
+Elements mix. Soaked foes take more from lightning, frozen ones shatter under a burst, and whirlwinds take up water, frost and fire.
+
+On a computer: WASD, mouse drag and space.

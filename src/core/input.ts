@@ -11,6 +11,8 @@ export function stickValue(dx: number, dy: number, radius: number, dead = 0.12) 
 }
 
 const STICK_RADIUS = 56;
+/** Seconds the burst control must be held for the great power. */
+export const HOLD = 0.45;
 
 /** Touch, mouse and keyboard merged into one state that the game reads each frame. */
 export class Input {
@@ -22,7 +24,14 @@ export class Input {
   private lookX = 0;
   private lookY = 0;
   private jumpQueued = false;
-  private powers: PowerId[] = [];
+  /** The cast control is down. */
+  castHeld = false;
+  /** An element chosen from the keyboard, waiting to be taken. */
+  private chosen: PowerId | null = null;
+  private burstAt = -1;
+  private burst: 'tap' | 'big' | null = null;
+  private lock = false;
+  private clock = 0;
   private keys = new Set<string>();
   private stickId = -1;
   private lookId = -1;
@@ -42,11 +51,16 @@ export class Input {
       this.keys.add(e.code);
       if (e.code === 'Space') { this.pressJump(true); e.preventDefault(); }
       const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
-      if (n >= 0) this.pressPower(POWER_IDS[n]!);
+      if (n >= 0) this.chosen = POWER_IDS[n]!;
+      if (e.code === 'KeyF') this.pressCast(true);
+      if (e.code === 'KeyE') this.pressBurst(true);
+      if (e.code === 'KeyR' || e.code === 'Tab') { this.pressLock(); e.preventDefault(); }
     });
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
       if (e.code === 'Space') this.pressJump(false);
+      if (e.code === 'KeyF') this.pressCast(false);
+      if (e.code === 'KeyE') this.pressBurst(false);
     });
     window.addEventListener('blur', () => this.reset());
   }
@@ -56,7 +70,7 @@ export class Input {
     this.stickId = this.lookId = -1;
     this.touch.x = this.touch.y = 0;
     this.jumpHeld = this.jumpQueued = false;
-    this.powers.length = 0;
+    this.castHeld = this.lock = false; this.burstAt = -1; this.burst = this.chosen = null;
     this.stickEl.classList.remove('active');
   }
 
@@ -116,11 +130,23 @@ export class Input {
     this.jumpHeld = down;
     if (down) this.jumpQueued = true;
   }
-  pressPower(p: PowerId) { if (this.enabled && this.powers.length < 2) this.powers.push(p); }
+  pressCast(down: boolean) { this.castHeld = down && this.enabled; }
+  /** A tap is a burst. Held until the ring fills, it is the great power. */
+  pressBurst(down: boolean) {
+    if (!this.enabled) return;
+    if (down) this.burstAt = this.clock; else if (this.burstAt >= 0) { this.burstAt = -1; this.burst = 'tap'; }
+  }
+  /** How full the ring is, 0 to 1. */
+  get charge() { return this.burstAt < 0 ? 0 : clamp((this.clock - this.burstAt - 0.12) / (HOLD - 0.12), 0, 1); }
+  pressLock() { if (this.enabled) this.lock = true; }
+  choose(id: PowerId) { if (this.enabled) this.chosen = id; }
+  /** Looking about with a finger that started on a button. */
+  drag(dx: number, dy: number) { this.lookX += dx; this.lookY += dy; this.lookIdle = 0; }
 
   /** Call once per frame before reading move. */
   poll(dt: number) {
-    this.lookIdle += dt;
+    this.lookIdle += dt; this.clock += dt;
+    if (this.burstAt >= 0 && this.clock - this.burstAt >= HOLD) { this.burstAt = -1; this.burst = 'big'; }
     const k = (a: string, b: string) => (this.keys.has(a) || this.keys.has(b) ? 1 : 0);
     let x = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + this.touch.x;
     let y = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + this.touch.y;
@@ -130,5 +156,7 @@ export class Input {
   }
   takeLook() { const v = { x: this.lookX, y: this.lookY }; this.lookX = this.lookY = 0; return v; }
   takeJump() { const v = this.jumpQueued; this.jumpQueued = false; return v; }
-  takePower() { return this.powers.shift(); }
+  takeBurst() { const v = this.burst; this.burst = null; return v; }
+  takeChoice() { const v = this.chosen; this.chosen = null; return v; }
+  takeLock() { const v = this.lock; this.lock = false; return v; }
 }

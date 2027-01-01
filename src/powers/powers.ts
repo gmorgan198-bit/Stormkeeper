@@ -1,7 +1,7 @@
 import { PointLight, Scene, Vector3, type Texture } from 'three';
 import type { FollowCamera } from '../core/camera';
 import { POWER_IDS, type PowerId } from '../core/input';
-import { smoothstep } from '../core/math';
+import { angleDelta, clamp, smoothstep } from '../core/math';
 import type { Creature } from '../creature/creature';
 import type { Physics } from '../physics';
 import type { Player } from '../player';
@@ -15,16 +15,30 @@ import { Breakers, GATHER } from './breaker';
 import { Chunks } from './chunks';
 import { CREEP, Ice, SHEET_AHEAD } from './ice';
 import { CHARGE, Lightning, STRIKE } from './lightning';
+import { Flow, type FlowKind } from './flow';
+import { Ripples } from './ripple';
 import type { ElementWorld } from './shared';
 import { Whirlwinds, twisterPower, type Twister } from './whirlwind';
 
-export const COOLDOWN: Record<PowerId, number> = { surge: 4.2, gale: 4.5, frost: 6, bolt: 3.2 };
+/** Seconds before the big power, and before the quick burst, can be used again. */
+export const COOLDOWN: Record<PowerId, number> = { surge: 7, gale: 7, frost: 8, bolt: 6 }, QUICK: Record<PowerId, number> = { surge: 1.5, gale: 1.9, frost: 2.2, bolt: 1.8 };
+/** What each element is called in its four uses. */
+export const MOVES: Record<PowerId, { name: string; hold: string; tap: string; big: string; jump: string }> = {
+  surge: { name: 'Water', hold: 'Torrent', tap: 'Breakwater', big: 'Great wave', jump: 'Geyser' },
+  gale: { name: 'Wind', hold: 'Gale stream', tap: 'Updraft', big: 'Whirlwind', jump: 'Skyward' },
+  frost: { name: 'Ice', hold: 'Frost breath', tap: 'Crystal crown', big: 'Deep freeze', jump: 'Ice steps' },
+  bolt: { name: 'Lightning', hold: 'Chain lightning', tap: 'Thunderclap', big: 'Skybreaker', jump: 'Flash dash' },
+};
+const TICK = 0.12, STREAM_DPS: Record<PowerId, number> = { surge: 30, gale: 20, frost: 24, bolt: 32 };
 
 /** What a power did, for anything that wants to react. Cones have a direction and a cosine limit. */
 export interface Hit {
   id: number; kind: PowerId; at: Vector3; radius: number; dir: Vector3; cos: number;
   /** Electricity in the water: reaches only things touching the sea. */
   conducted: boolean;
+  damage: number;
+  /** A held stream, a quick burst, or one of the great powers. */
+  weight: 'stream' | 'burst' | 'big';
 }
 
 export function reaches(h: Hit, p: Vector3, radius = 0) {
@@ -35,6 +49,8 @@ export function reaches(h: Hit, p: Vector3, radius = 0) {
 }
 
 export interface Aimable { position: Vector3; priority: number }
+/** Something a held element homes in on. */
+export interface Mark { position: Vector3; radius: number }
 
 export interface PowerWorld {
   scene: Scene; physics: Physics; player: Player; creature: Creature; camera: FollowCamera; waves: WaveField; living: Living; water: Water; particles: Particles; sky: Sky;
@@ -59,7 +75,26 @@ export class Powers {
   /** Two elements met. first: not announced for a while. */
   onMix: ((name: Mix, at: Vector3, first: boolean) => void)[] = [];
   onZap: ((at: Vector3) => void)[] = [];
+  onBurst: ((id: PowerId) => void)[] = [];
   chunks: Chunks;
+  /** The element in hand. */
+  current: PowerId = 'surge';
+  /** What is pouring out right now. */
+  streaming: PowerId | null = null;
+  /** Which way the hand points, in radians above level. */
+  pitch = 0;
+  quick: Record<PowerId, number> = { surge: 1, gale: 1, frost: 1, bolt: 1 };
+  might = 1;
+  locked: Mark | null = null;
+  /** Enemies, and other things worth aiming at. */
+  marks: () => Iterable<Mark> = () => [];
+  private flows: Record<FlowKind, Flow>;
+  private ripples: Ripples;
+  private held = false;
+  private tick = 0;
+  private arcs = 0;
+  private aim = new Vector3(0, 0, 1);
+  private sting = 0;
   private told = new Map<Mix, number>();
   private later: { at: number; run: () => void }[] = [];
   ice: Ice; whirlwinds: Whirlwinds; lightning: Lightning; breakers: Breakers;
@@ -77,12 +112,14 @@ export class Powers {
     this.whirlwinds = new Whirlwinds(scene, world, player);
     this.lightning = new Lightning(scene, world, w.sky);
     this.breakers = new Breakers(scene, world);
+    this.flows = { surge: new Flow(scene, world, 'surge'), gale: new Flow(scene, world, 'gale'), frost: new Flow(scene, world, 'frost') };
+    this.ripples = new Ripples(scene, world);
     this.lightning.conductors = () => this.targets();
     this.whirlwinds.onPulse.push((t) => {
       // A fresh id every second and a half, so a whirlwind that lingers does more.
       const beat = Math.floor(t.age / 1.5);
-      if (twisterPower(t) > 0.4) this.emit('gale', at0.copy(t.at).setY(t.at.y + 5).clone(), 7, t.dir, -1, false, t.id + beat / 32);
-      if (t.cold > 0.5 && twisterPower(t) > 0.4) this.emit('frost', at0.copy(t.at).setY(t.at.y + 3).clone(), 6.5, t.dir, -1, false, t.id + 0.4 + beat / 32);
+      if (twisterPower(t) > 0.4) this.emit('gale', at0.copy(t.at).setY(t.at.y + 5).clone(), 7, t.dir, 12, -1, false, t.id + beat / 32);
+      if (t.cold > 0.5 && twisterPower(t) > 0.4) this.emit('frost', at0.copy(t.at).setY(t.at.y + 3).clone(), 6.5, t.dir, 9, -1, false, t.id + 0.4 + beat / 32);
       if (t.volt > 0) this.discharge(t);
     });
     this.whirlwinds.onChange.push((t, what) => this.changed(t, what));
@@ -112,7 +149,7 @@ export class Powers {
       const land = terrainHeight(t.at.x, t.at.z), at = t.at.clone().setY(Math.max(land, waves.sample(t.at.x, t.at.z).y) + 1);
       living.soak(at.x, at.z, 9, 1);
       this.push(at, 9, 5, 2);
-      this.emit('surge', at, 7.5, t.dir);
+      this.emit('surge', at, 7.5, t.dir, 30);
       particles.emit({ at: v.copy(at).setY(at.y + 7), count: 110, spread: 3.5, velocity: v2.set(0, -3, 0), scatter: 5, gravity: 15, life: 1.4, size: 0.2, look: 'drop', color: [0.8, 0.96, 1], alpha: 0.95 });
       particles.emit({ at, count: 26, spread: 4, velocity: v2.set(0, 2.5, 0), scatter: 4, life: 2, size: 2, grow: 1.6, look: 'mist', color: [0.92, 0.98, 1], alpha: 0.42 });
       this.mix('Downpour', at);
@@ -127,30 +164,189 @@ export class Powers {
     const to = near.length ? near[Math.floor(Math.random() * near.length)]!.clone() : new Vector3(x, Math.max(terrainHeight(x, z), this.w.waves.sample(x, z).y), z);
     for (let i = 0; i < 2; i++) this.lightning.arc(from, to, 0.6, 1.3, 0.16);
     this.w.particles.emit({ at: to, count: 14, spread: 0.2, velocity: v2.set(0, 3, 0), scatter: 5, gravity: 14, life: 0.6, size: 0.16, look: 'spark', color: [0.7, 0.88, 1], alpha: 1, glow: 1 });
-    this.emit('bolt', to, 2, t.dir);
+    this.emit('bolt', to, 2, t.dir, 20);
     for (const f of this.onZap) f(to);
   }
 
   reset() {
-    for (const id of POWER_IDS) this.ready[id] = 1;
+    for (const id of POWER_IDS) this.ready[id] = this.quick[id] = 1;
+    for (const f of Object.values(this.flows)) f.reset();
+    this.ripples.reset(); this.held = false; this.streaming = null;
     this.sweeps.length = this.casts.length = this.later.length = 0;
     this.told.clear(); this.chunks.reset();
     this.ice.reset(); this.whirlwinds.reset(); this.lightning.reset(); this.breakers.reset();
   }
 
+  hold(on: boolean) { this.held = on; }
+
+  /** Where the element should go: at whatever is locked, else at whatever is roughly ahead, else where you look. */
+  private seek(reach: number): Mark | null {
+    const { player, camera } = this.w, o = player.position;
+    if (this.locked && this.locked.position.distanceTo(o) < reach * 1.6) return this.locked;
+    camera.forward(ahead);
+    let best: Mark | null = null, least = Infinity;
+    for (const m of this.marks()) {
+      const dx = m.position.x - o.x, dz = m.position.z - o.z, d = Math.hypot(dx, dz), cos = (dx * ahead.x + dz * ahead.z) / (d || 1);
+      if (d - m.radius > reach || (cos < 0.72 && d > 4.5)) continue;
+      const score = d / reach + (1 - cos) * 1.5;
+      if (score < least) { least = score; best = m; }
+    }
+    return best;
+  }
+
+  /** Works the held element for one frame. */
+  private pour(dt: number) {
+    const { player, camera, creature } = this.w, id = this.current, on = this.held && !this.casts.length;
+    this.streaming = on ? id : null;
+    const hand = creature.hand.clone(), mark = on ? this.seek(id === 'bolt' ? 19 : 15) : null;
+    if (on) {
+      if (mark) {
+        v.copy(mark.position).sub(hand);
+        // Water drops on the way, so aim above.
+        if (id === 'surge') v.y += 0.011 * v.lengthSq();
+        v.normalize();
+      } else {
+        // Straight ahead along the view, lifted enough to clear rising ground.
+        camera.forward(ahead);
+        let p = clamp(0.3 - camera.pitch, -0.6, 0.55);
+        for (const d of [4, 8, 12]) p = Math.max(p, Math.atan2(terrainHeight(hand.x + ahead.x * d, hand.z + ahead.z * d) + 1 - hand.y, d) - (id === 'surge' ? 0.03 : 0.06));
+        v.copy(ahead).multiplyScalar(Math.cos(p)).setY(Math.sin(p));
+      }
+      if (this.aim.dot(v) < 0.2) this.aim.copy(v); else this.aim.lerp(v, 1 - Math.exp(-16 * dt)).normalize();
+      player.aim = Math.atan2(this.aim.x, this.aim.z); this.pitch = Math.asin(clamp(this.aim.y, -1, 1));
+    } else if (!this.casts.length) player.aim = null;
+    const turned = Math.abs(angleDelta(player.facing, Math.atan2(this.aim.x, this.aim.z))) < 1.1;
+    const list = on || this.flows[id as FlowKind]?.live ? [...this.marks()] : [];
+    const blocked = (p: Vector3, r: number) => { for (const m of list) if (m.position.distanceTo(p) < m.radius + r * 0.6) return true; return false; };
+    for (const f of Object.values(this.flows)) if (f.live || (on && f.kind === id)) f.update(dt, hand, this.aim, on && turned && f.kind === id, blocked);
+    if (!on || !turned) return;
+    this.tick += dt; this.arcs += dt;
+    if (id === 'bolt') { this.chain(hand, mark); return; }
+    const flow = this.flows[id], { living, particles, waves } = this.w;
+    if (this.tick < TICK) { if (id === 'surge' && flow.struck) this.splash(flow.tip); return; }
+    this.tick = 0;
+    const hit = this.nextId++, power = STREAM_DPS[id] * TICK, dir = this.aim.clone();
+    this.emit(id, flow.tip.clone(), id === 'surge' ? 1.3 : 1.9, dir, power, -1, false, hit, 'stream');
+    flow.along((p, r) => {
+      this.emit(id, p.clone(), r + 0.35, dir, power, -1, false, hit, 'stream');
+      const floor = Math.max(terrainHeight(p.x, p.z), waves.sample(p.x, p.z).y), low = p.y - floor < 2.4 + r * 0.4;
+      // Breath settles on whatever it passes over: enough of it makes a road across the sea.
+      if (id === 'frost' && low) { living.freeze(p.x, p.z, 1.3 + r * 0.9, 0.16, (near) => 1.9 * smoothstep(0, 0.5, near)); if (Math.random() < 0.16 && terrainHeight(p.x, p.z) > 0.3) this.ice.needle(ground.set(p.x + (Math.random() - 0.5) * r, floor, p.z + (Math.random() - 0.5) * r)); }
+    });
+    // Spray, breath and dust carried along inside it
+    flow.along((p, r) => {
+      v.copy(dir).multiplyScalar(id === 'surge' ? 17 : 11);
+      if (id === 'surge') particles.emit({ at: p, count: 2, spread: r * 0.8, velocity: v, scatter: 2.2, gravity: 11, life: 0.55, size: 0.19, look: 'drop', color: [0.84, 0.98, 1], alpha: 0.95 });
+      else particles.emit({ at: p, count: 1, spread: r * 0.5, velocity: v, scatter: 1, life: 0.6, size: 0.5 + r * 0.55, grow: 1.5, look: 'mist', color: id === 'frost' ? [0.86, 0.97, 1] : [0.94, 1, 0.96], alpha: id === 'frost' ? 0.34 : 0.2 });
+      if (id === 'frost') particles.emit({ at: p, count: 1, spread: r, velocity: v, scatter: 1.5, gravity: 2, life: 0.8, size: 0.09, look: 'spark', color: [0.75, 0.95, 1], alpha: 1, glow: 1 });
+    });
+    for (const a of this.w.physics.actors) {
+      if (!a.body.isDynamic() || a.curP.distanceTo(flow.tip) > 2.6) continue;
+      const k = a.body.mass() * (id === 'gale' ? 2.6 : id === 'surge' ? 1.5 : 0.2);
+      a.body.applyImpulse({ x: dir.x * k, y: (dir.y + 0.35) * k, z: dir.z * k }, true);
+    }
+    if (id === 'surge' && flow.struck) { living.soak(flow.tip.x, flow.tip.z, 1.8, 0.3); this.splash(flow.tip); }
+    if (id === 'frost') particles.emit({ at: flow.tip, count: 5, spread: 1, velocity: v.copy(dir).multiplyScalar(4), scatter: 1.2, gravity: 1.5, life: 1, size: 0.1, look: 'spark', color: [0.75, 0.95, 1], alpha: 1, glow: 1 });
+    if (id === 'gale') { flow.along((p) => { if (Math.random() < 0.5) particles.emit({ at: p, count: 1, spread: 0.9, velocity: v.copy(dir).multiplyScalar(13), scatter: 2, life: 0.8, size: 0.14, look: 'dot', color: Math.random() < 0.6 ? [0.45, 0.68, 0.25] : [0.86, 0.72, 0.35], alpha: 1 }); }); player.impulse.addScaledVector(dir, player.motion === 'ground' ? 0 : -0.35); }
+  }
+
+  private splash(at: Vector3) {
+    const p = this.w.particles;
+    p.emit({ at, count: 3, spread: 0.3, velocity: v.copy(this.aim).multiplyScalar(-3).setY(3.4), scatter: 3.2, gravity: 12, life: 0.7, size: 0.13, look: 'drop', color: [0.82, 0.97, 1], alpha: 0.95 });
+    if (Math.random() < 0.5) p.emit({ at, count: 1, spread: 0.3, velocity: v.set(0, 1.4, 0), scatter: 1.2, life: 1, size: 0.8, grow: 1.7, look: 'mist', color: [0.92, 0.99, 1], alpha: 0.34 });
+  }
+
+  /** Lightning from the hand that leaps on to whoever stands near. */
+  private chain(hand: Vector3, mark: Mark | null) {
+    const { particles, living, waves } = this.w, path: Mark[] = mark ? [mark] : [];
+    if (mark) for (let i = 0; i < 2; i++) {
+      const last = path[path.length - 1]!;
+      let next: Mark | null = null, near = 9;
+      for (const m of this.marks()) { const d = m.position.distanceTo(last.position); if (!path.includes(m) && d < near) { near = d; next = m; } }
+      if (next) path.push(next); else break;
+    }
+    const strike = this.tick >= TICK, flash = this.arcs >= 0.035;
+    if (flash) {
+      this.arcs = 0;
+      let from = hand;
+      for (const m of path) { for (let i = 0; i < 2; i++) this.lightning.arc(from, m.position, i ? 0.24 : 0.55, 1.25, 0.06, 0.16); from = m.position; }
+      if (!mark) for (let i = 0; i < 3; i++) {
+        // Nothing to hit: it forks and claws at the ground ahead.
+        const a = (Math.random() - 0.5) * 0.9, d = 5 + Math.random() * 6, x = hand.x + (this.aim.x * Math.cos(a) - this.aim.z * Math.sin(a)) * d, z = hand.z + (this.aim.z * Math.cos(a) + this.aim.x * Math.sin(a)) * d, floor = Math.max(terrainHeight(x, z), waves.sample(x, z).y);
+        v2.set(x, Math.max(floor + 0.05, hand.y + this.aim.y * d - Math.random() * 1.2), z);
+        this.lightning.arc(hand, v2, i ? 0.25 : 0.45, 1, 0.07, 0.24);
+        if (v2.y < floor + 0.5) particles.emit({ at: v2, count: 3, scatter: 3, velocity: v.set(0, 2.5, 0), gravity: 13, life: 0.4, size: 0.12, look: 'spark', color: [0.7, 0.88, 1], alpha: 1, glow: 1 });
+      }
+      this.sting = 1; this.lightAt.copy(path[0]?.position ?? v2);
+    }
+    if (!strike) return;
+    this.tick = 0;
+    const dir = this.aim.clone();
+    path.forEach((m, i) => {
+      this.emit('bolt', m.position.clone(), 0.5, dir, STREAM_DPS.bolt * TICK * 0.72 ** i, -1, false, this.nextId++, 'stream');
+      particles.emit({ at: m.position, count: 5, spread: m.radius * 0.6, scatter: 4.5, velocity: v.set(0, 1.5, 0), gravity: 12, life: 0.45, size: 0.13, look: 'spark', color: [0.7, 0.88, 1], alpha: 1, glow: 1 });
+    });
+    if (!mark) { living.electrify(v2.x, v2.z, 5); this.emit('bolt', v2.clone(), 1.6, dir, STREAM_DPS.bolt * TICK, -1, false, this.nextId++, 'stream'); }
+  }
+
+  /** The quick move of the element in hand. */
+  burst(id: PowerId = this.current) {
+    if (this.quick[id] < 1 || this.casts.length) return false;
+    this.quick[id] = 0;
+    const { player, particles, living, camera, water } = this.w, o = player.position, now = this.w.physics.time, dir = this.w.camera.forward(new Vector3());
+    const after = (t: number, run: () => void) => this.later.push({ at: now + t, run });
+    switch (id) {
+      case 'surge': after(0.1, () => {
+        const at = o.clone(), sea = this.seaAt(at.x, at.z);
+        this.ripples.fire(at.clone().setY(at.y - 0.9), 7.5, true);
+        if (sea !== null) water.shock(at.x, at.z, 10); else living.soak(at.x, at.z, 7, 0.7);
+        this.push(at, 7.5, 10, 3); this.emit('surge', at, 7.2, dir, 32, -1, false, undefined, 'burst'); camera.shake = Math.max(camera.shake, 0.3);
+      }); break;
+      case 'gale': after(0.1, () => {
+        const at = o.clone();
+        player.launch(13.5); this.ripples.fire(at.clone().setY(at.y - 0.9), 5, false);
+        this.push(at, 7, 3, 9); this.emit('gale', at, 6.5, dir, 18, -1, false, undefined, 'burst');
+        for (let i = 0; i < 40; i++) { const a = i * 0.7, h = (i / 40) * 7, r = 1 + h * 0.22; particles.emit({ at: v.set(at.x + Math.cos(a) * r, at.y - 0.8 + h * 0.3, at.z + Math.sin(a) * r), count: 1, velocity: v2.set(-Math.sin(a) * 7, 6 + h * 1.6, Math.cos(a) * 7), scatter: 0.6, life: 0.9, size: i % 4 ? 0.8 : 0.16, grow: 1.3, look: i % 4 ? 'mist' : 'dot', color: i % 4 ? [0.9, 0.98, 0.93] : [0.5, 0.72, 0.28], alpha: i % 4 ? 0.34 : 1 }); }
+      }); break;
+      case 'frost': after(0.15, () => {
+        const at = o.clone();
+        this.ice.ring(at, 6); this.emit('frost', at, 6.3, dir, 30, -1, false, undefined, 'burst'); camera.shake = Math.max(camera.shake, 0.3);
+        for (let i = 0; i < 20; i++) { const a = i * 0.314; particles.emit({ at: v.set(at.x + Math.cos(a), at.y - 0.6, at.z + Math.sin(a)), count: 1, velocity: v2.set(Math.cos(a) * 8, 0.8, Math.sin(a) * 8), scatter: 0.8, life: 1.3, size: 1, grow: 1.6, look: 'mist', color: [0.86, 0.97, 1], alpha: 0.4 }); }
+      }); break;
+      case 'bolt': {
+        const near = [...this.marks()].filter((m) => m.position.distanceTo(o) < 18).sort((a, b) => (a === this.locked ? -99 : a.position.distanceTo(o)) - (b === this.locked ? -99 : b.position.distanceTo(o)));
+        for (let i = 0; i < 3; i++) after(0.1 + i * 0.13, () => {
+          const m = near.length ? near[i % near.length]! : null, a = (i - 1) * 0.55, at = m ? m.position.clone() : new Vector3(o.x + (dir.x * Math.cos(a) - dir.z * Math.sin(a)) * 7, 0, o.z + (dir.z * Math.cos(a) + dir.x * Math.sin(a)) * 7);
+          const land = terrainHeight(at.x, at.z), floor = Math.max(land, this.w.waves.sample(at.x, at.z).y);
+          if (!m) at.y = floor;
+          this.lightning.smite(at); this.sting = 2.5; this.lightAt.copy(at); this.push(at, 4, 5, 5);
+          this.emit('bolt', at, 2.6, dir, 30, -1, false, undefined, 'burst');
+          if (living.electrify(at.x, at.z, 8) > 4) this.emit('bolt', ground.set(at.x, floor + 0.5, at.z).clone(), 8, dir, 16, -1, true, undefined, 'burst');
+          camera.shake = Math.max(camera.shake, 0.35);
+          for (const f of this.onZap) f(at);
+        });
+        break;
+      }
+    }
+    for (const f of this.onBurst) f(id);
+    return true;
+  }
+
+  /** The great power of an element. */
   cast(id: PowerId, stick: { x: number; z: number }) {
     if (this.ready[id] < 1) return false;
+    this.streaming = null;
     const { player, camera } = this.w;
     const dir = Math.hypot(stick.x, stick.z) > 0.25 ? new Vector3(stick.x, 0, stick.z).normalize() : camera.forward(new Vector3()).setY(0).normalize();
     this.ready[id] = 0;
     this.casts.push(this[id](dir));
-    player.facing = Math.atan2(dir.x, dir.z);
+    player.aim = null; player.facing = Math.atan2(dir.x, dir.z);
     for (const f of this.onCast) f(id, dir);
     return true;
   }
 
-  private emit(kind: PowerId, at: Vector3, radius: number, dir: Vector3, cos = -1, conducted = false, id = this.nextId++) {
-    const hit: Hit = { id, kind, at, radius, dir, cos, conducted };
+  private emit(kind: PowerId, at: Vector3, radius: number, dir: Vector3, damage: number, cos = -1, conducted = false, id = this.nextId++, weight: Hit['weight'] = 'big') {
+    const hit: Hit = { id, kind, at, radius, dir, cos, conducted, damage: damage * this.might, weight };
     for (const f of this.onHit) f(hit);
     return hit;
   }
@@ -196,7 +392,7 @@ export class Powers {
         const lift = smoothstep(0.35, 0.7, age) * (1 - smoothstep(1, 1.3, age));
         if (lift > 0.05) {
           if (!left) { left = true; player.launch(3); }
-          player.velocity.y = Math.max(player.velocity.y, Math.min(9.5, player.velocity.y + (27 + 22) * lift * dt));
+          player.velocity.y = Math.max(player.velocity.y, Math.min(9.5, player.velocity.y + (20 + 20) * lift * dt));
         }
         for (let i = 0; i < 2; i++) {
           const a = age * 11 + i * Math.PI + Math.random() * 0.5, r = 1.6 - age * 0.5;
@@ -211,7 +407,7 @@ export class Powers {
     const { player, particles } = this.w, o = new Vector3(), id = this.nextId++;
     const front = (d: number) => () => {
       const x = o.x + dir.x * d, z = o.z + dir.z * d;
-      this.emit('frost', new Vector3(x, Math.max(terrainHeight(x, z), this.w.waves.sample(x, z).y) + 0.3, z), 5.5, dir, -1, false, id);
+      this.emit('frost', new Vector3(x, Math.max(terrainHeight(x, z), this.w.waves.sample(x, z).y) + 0.3, z), 5.5, dir, 35, -1, false, id);
     };
     return {
       id: 'frost', age: 0, dir, until: SLAM + CREEP + 0.3,
@@ -229,7 +425,7 @@ export class Powers {
   /** Lightning: charge gathers in hand and cloud, a leader seeks the best target, and the strokes follow. */
   private bolt(dir: Vector3): Cast {
     const { player, camera, creature } = this.w, o = player.position;
-    let best: Vector3 | null = null, bestScore = Infinity;
+    let best: Vector3 | null = this.locked && this.locked.position.distanceTo(o) < 46 ? this.locked.position : null, bestScore = best ? -Infinity : Infinity;
     for (const list of this.aimables) for (const a of list()) {
       v.subVectors(a.position, o);
       const d = v.length(), cos = (v.x * dir.x + v.z * dir.z) / (Math.hypot(v.x, v.z) || 1);
@@ -245,17 +441,17 @@ export class Powers {
       if (!first) { this.push(at, 4, 1.5, 1.5); return; }
       this.lightAt.copy(at);
       this.push(at, 7, 9, 7);
-      const hit = this.emit('bolt', at.clone(), 4.2, dir), sea = this.seaAt(at.x, at.z), { living } = this.w, land = terrainHeight(at.x, at.z);
+      const hit = this.emit('bolt', at.clone(), 4.2, dir, 95), sea = this.seaAt(at.x, at.z), { living } = this.w, land = terrainHeight(at.x, at.z);
       if (at.y - Math.max(land, sea ?? land) < 4 && this.ice.shatter(at, 6)) { this.push(at, 8, 5, 6); this.mix('Shatter', at); }
       const wet = sea !== null && at.y - sea < 2.5;
       if (wet) {
         this.push(at, 18, 1.5, 3.5);
-        this.emit('bolt', new Vector3(at.x, sea, at.z), 18, dir, -1, true, hit.id);
+        this.emit('bolt', new Vector3(at.x, sea, at.z), 18, dir, 45, -1, true, hit.id);
       } else if (at.y - land < 5) {
         // Wet ground carries it outward; dry growth burns.
         if (living.electrify(at.x, at.z, 15) > 6) {
           this.mix('Live ground', at);
-          this.later.push({ at: this.w.physics.time + 0.3, run: () => this.emit('bolt', new Vector3(at.x, land + 1, at.z), 15, dir, -1, true, hit.id) });
+          this.later.push({ at: this.w.physics.time + 0.3, run: () => this.emit('bolt', new Vector3(at.x, land + 1, at.z), 15, dir, 45, -1, true, hit.id) });
         } else if (living.ignite(at.x, at.z, 2.2)) this.mix('Wildfire', at);
       }
       for (const t of this.whirlwinds.live()) if (Math.hypot(t.at.x - at.x, t.at.z - at.z) < 7) { t.volt = 1; this.mix('Thunder twister', t.at); }
@@ -284,7 +480,7 @@ export class Powers {
   }
 
   update(dt: number) {
-    for (const id of POWER_IDS) this.ready[id] = Math.min(1, this.ready[id] + dt / COOLDOWN[id]);
+    for (const id of POWER_IDS) { this.ready[id] = Math.min(1, this.ready[id] + dt / COOLDOWN[id]); this.quick[id] = Math.min(1, this.quick[id] + dt / QUICK[id]); }
     this.casts = this.casts.filter((c) => {
       c.age += dt;
       while (c.stages.length && c.age >= c.stages[0]![0]) c.stages.shift()![1]();
@@ -308,7 +504,7 @@ export class Powers {
         if (land > 9) continue;
         const at = new Vector3(px, Math.max(land + 1, this.w.waves.sample(px, pz).y), pz), dir = new Vector3(dx, 0, dz);
         ends.push(at);
-        this.emit('surge', at, 5.5, dir, -1, false, s.id);
+        this.emit('surge', at, 5.5, dir, 60, -1, false, s.id);
         if (living.soak(px, pz, 5, 0.3) > 5) this.mix('Steam', at);
         // It breaks up the ice it meets and carries the cold along with it.
         if (living.iceAt(px, pz) > 0.45 && now - s.surge.born > 1.2) {
@@ -316,10 +512,10 @@ export class Powers {
           if (!s.cold) { s.cold = true; this.mix('Ice tide', at); }
         }
         if (s.cold) {
-          this.emit('frost', at, 5.5, dir, -1, false, s.id + 0.5);
+          this.emit('frost', at, 5.5, dir, 20, -1, false, s.id + 0.5);
           this.w.particles.emit({ at, count: 3, spread: 3, velocity: v2.set(dx * 6, 2, dz * 6), scatter: 1.5, life: 1.6, size: 1.5, grow: 1.4, look: 'mist', color: [0.84, 0.96, 1], alpha: 0.35 });
         }
-        if (s.volt) this.emit('bolt', at, 5, dir, -1, false, s.id + 0.25);
+        if (s.volt) this.emit('bolt', at, 5, dir, 40, -1, false, s.id + 0.25);
       }
       // Current runs along a charged crest.
       if (s.volt) for (let i = 1; i < ends.length; i++) this.lightning.arc(v.copy(ends[i - 1]!).setY(ends[i - 1]!.y + 0.8), v2.copy(ends[i]!).setY(ends[i]!.y + 0.8), 0.45, 1.1, 0.13, 0.3);
@@ -330,12 +526,14 @@ export class Powers {
   /** Moves everything visible. Call once bodies are in their drawn places. */
   draw(dt: number) {
     const { player, creature } = this.w;
+    this.pour(dt); this.ripples.update(dt);
     this.ice.update(); this.whirlwinds.update(dt); this.breakers.update(dt, player.position);
     this.lightning.update(dt, creature.chest.clone());
     this.light.position.copy(this.lightAt).setY(this.lightAt.y + 3.5);
-    const glow = this.lightning.glow * 260, burn = Math.min(90, this.w.living.fires * 3) * (0.85 + Math.random() * 0.3);
+    this.sting *= Math.exp(-14 * dt);
+    const glow = Math.max(this.lightning.glow * 260, this.sting * 45 * (0.6 + Math.random() * 0.6)), burn = Math.min(90, this.w.living.fires * 3) * (0.85 + Math.random() * 0.3);
     this.light.intensity = Math.max(glow, burn);
     if (burn > glow) { this.light.position.copy(this.w.living.blaze).setY(this.w.living.blaze.y + 2.5); this.light.color.setHex(0xff8a3a); } else this.light.color.setHex(0x8fb8ff);
   }
 }
-const v = new Vector3(), v2 = new Vector3(), at0 = new Vector3();
+const v = new Vector3(), v2 = new Vector3(), at0 = new Vector3(), ahead = new Vector3(), ground = new Vector3();

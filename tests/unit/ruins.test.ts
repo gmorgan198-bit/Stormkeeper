@@ -39,7 +39,7 @@ describe('ruins in physics', () => {
   });
   const strike = () => {
     const b = ruins.blocks.find((x) => x.state === 'standing')!;
-    ruins.hit({ id: 1, kind: 'bolt', at: b.position.clone(), radius: 4.2, dir: new Vector3(1, 0, 0), cos: -1, conducted: false });
+    ruins.hit({ id: 1, kind: 'bolt', at: b.position.clone(), radius: 4.2, dir: new Vector3(1, 0, 0), cos: -1, conducted: false, damage: 95, weight: 'big' });
   };
   const run = (seconds: number) => { for (let t = 0; t < seconds; t += 1 / 60) { physics.update(1 / 60 + 1e-6); ruins.update(1 / 60); } };
 

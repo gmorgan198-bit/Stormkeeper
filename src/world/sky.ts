@@ -14,6 +14,8 @@ export const env = {
   /** The state of land and sea, from living.ts. */
   uLiving: { value: null as Texture | null },
   uNoise: { value: null as Texture | null },
+  /** Whoever the camera follows. */
+  uSubject: { value: new Vector3() },
 };
 
 /** GLSL sky colour by direction, without clouds: cheap enough for reflections. */
@@ -89,6 +91,7 @@ export class Sky {
   flash(strength = 1) { env.uFlash.value = Math.max(env.uFlash.value, strength); }
 
   update(dt: number, time: number, focus: Vector3, eye: Vector3) {
+    env.uSubject.value.copy(focus);
     env.uTime.value = time;
     env.uStorm.value += (this.target - env.uStorm.value) * damp(0.5, dt);
     env.uFlash.value *= Math.exp(-7 * dt);

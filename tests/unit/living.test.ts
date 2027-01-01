@@ -3,7 +3,7 @@ import { terrainHeight } from '../../src/world/layout';
 import { Living, WALKABLE, iceRise } from '../../src/world/living';
 
 const run = (l: Living, seconds: number) => { for (let t = 0; t < seconds; t += 1 / 60) l.step(1 / 60); };
-const SEA = [0, 90] as const, LAND = [20, 30] as const;
+const SEA = [0, 104] as const, LAND = [22, 48] as const;
 
 describe('living ground', () => {
   let l: Living;

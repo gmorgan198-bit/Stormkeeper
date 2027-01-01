@@ -1,4 +1,4 @@
-import { HEART, STORM, terrainHeight } from './layout';
+import { HEART, RING, STORM, terrainHeight } from './layout';
 
 export type Shape = 'drum' | 'block' | 'cap' | 'lintel';
 /** Full sizes: x width, y height, z depth. */
@@ -57,29 +57,26 @@ export function ruinPlan(): Placed[] {
   const beam = (a: readonly [number, number], b: readonly [number, number], y: number) =>
     put('lintel', (a[0] + b[0]) / 2, y, (a[1] + b[1]) / 2, -Math.atan2(b[1] - a[1], b[0] - a[0]));
 
-  // Stormwatch: a ring of columns around a sealed cell.
-  const ring = 8, R = 9.2, spots = Array.from({ length: ring }, (_, i) => {
-    const a = (i / ring) * Math.PI * 2 + Math.PI / 8;
-    return [STORM.x + Math.cos(a) * R, STORM.z + Math.sin(a) * R] as const;
-  });
-  // Linked pairs stand closer together, so that one lintel spans them.
-  const pairs = [0, 2, 4].map((i) => {
-    const a = spots[i]!, b = spots[i + 1]!, mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, k = 2.05 / Math.hypot(a[0] - mx, a[1] - mz);
-    return [[mx + (a[0] - mx) * k, mz + (a[1] - mz) * k], [mx + (b[0] - mx) * k, mz + (b[1] - mz) * k]] as const;
-  });
-  for (const [a, b] of pairs) {
-    const yaw = -Math.atan2(b[1] - a[1], b[0] - a[0]);
-    const level = terrainHeight(STORM.x, STORM.z);
-    let top = level;
-    for (const [x, z] of [a, b]) {
-      let y = put('cap', x, level - 0.12, z, yaw, true);
-      for (let i = 0; i < 3; i++) y = put('drum', x, y, z, yaw + i * 0.4);
-      top = put('cap', x, y, z, yaw);
+  /** Columns in linked pairs around a centre, close enough for one lintel each, with any left over standing broken. */
+  const henge = (cx: number, cz: number, R: number, slots: number, turn: number, linked: number[], stumps: [number, number][]) => {
+    const spot = (i: number) => { const a = (i / slots) * Math.PI * 2 + turn; return [cx + Math.cos(a) * R, cz + Math.sin(a) * R] as const; };
+    for (const i of linked) {
+      const a = spot(i), b = spot(i + 1), mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, k = 2.05 / Math.hypot(a[0] - mx, a[1] - mz);
+      const pair = [a, b].map(([x, z]) => [mx + (x - mx) * k, mz + (z - mz) * k] as const), yaw = -Math.atan2(b[1] - a[1], b[0] - a[0]);
+      let top = terrainHeight(cx, cz);
+      const level = top;
+      for (const [x, z] of pair) {
+        let y = put('cap', x, level - 0.12, z, yaw, true);
+        for (let d = 0; d < 3; d++) y = put('drum', x, y, z, yaw + d * 0.4);
+        top = put('cap', x, y, z, yaw);
+      }
+      beam(pair[0]!, pair[1]!, top);
     }
-    beam(a, b, top);
-  }
-  column(spots[6]![0], spots[6]![1], 2, false, 0.3);
-  column(spots[7]![0], spots[7]![1], 1, false, 0.9);
+    for (const [i, drums] of stumps) { const [x, z] = spot(i); column(x, z, drums, false, i); }
+  };
+  // Stormwatch: a ring of columns around a sealed cell.
+  henge(STORM.x, STORM.z, 9.2, 8, Math.PI / 8, [0, 2, 4], [[6, 2], [7, 1]]);
+  henge(RING.x, RING.z, 8.6, 12, 0.35, [1, 4, 6, 9], [[0, 2], [3, 1], [8, 3], [11, 1]]);
   const per = 13, cell = (per * 1.62) / (Math.PI * 2) + 0.12, floor = terrainHeight(STORM.x, STORM.z) - 0.1;
   for (let c = 0; c < 4; c++) for (let i = 0; i < per; i++) {
     const a = ((i + (c % 2) / 2) / per) * Math.PI * 2;

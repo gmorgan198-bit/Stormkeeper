@@ -77,12 +77,14 @@ export class Ruins {
   *aimables(): Iterable<Aimable> { for (const b of this.blocks) if (b.state === 'standing') yield { position: b.position, priority: -0.35 }; }
 
   hit(h: Hit) {
-    if (h.conducted) return;
+    // Held streams only chill stone; bursts crack what they touch; the great powers bring it down.
+    if (h.conducted || (h.weight === 'stream' && h.kind !== 'frost')) return;
     const broken: Block[] = [], shaken: Block[] = [];
     for (const b of this.blocks) {
       if (b.state === 'gone' || !reaches(h, b.position, 0.6)) continue;
       const d = b.position.distanceTo(h.at);
       if (h.kind === 'frost') { b.brittle = true; this.mesh.setColorAt(b.instance, frosted); }
+      else if (h.kind === 'gale' && h.weight === 'burst') continue;
       else if (b.brittle || (h.kind === 'bolt' && d < 2.3)) broken.push(b);
       else if (h.kind === 'bolt' || (h.kind === 'surge' && b.state === 'standing')) shaken.push(b);
     }

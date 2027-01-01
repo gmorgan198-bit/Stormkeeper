@@ -79,6 +79,17 @@ export class Ice {
     }
   }
 
+  /** A crown of crystal around a caster at o, spreading outward over whatever ground or sea is there. */
+  ring(o: Vector3, reach: number) {
+    for (let i = 0; i < 34; i++) {
+      const outer = i % 3, a = (i / 34) * Math.PI * 2 + Math.random() * 0.15, d = reach * (0.42 + outer * 0.24) + Math.random() * 0.5, x = o.x + Math.cos(a) * d, z = o.z + Math.sin(a) * d, y = Math.max(terrainHeight(x, z), this.w.waves.sample(x, z).y);
+      if (Math.abs(y - o.y) < 3.5) this.spike(at.set(x, y, z), 0.1 + d * 0.035, 3.4 + Math.random(), 1.25 + outer * 0.35);
+    }
+    this.w.living.freeze(o.x, o.z, reach, 1, (near) => 1.1 * smoothstep(0, 0.45, near));
+  }
+  /** One needle, for breath that plays on the ground. */
+  needle(p: Vector3) { this.spike(p, 0, 3.2, 0.55); }
+
   private spike(p: Vector3, delay: number, life: number, size: number) {
     const s = this.spikes[this.next]!, k = size * (0.55 + Math.random() * 0.9), now = this.w.physics.time;
     this.next = (this.next + 1) % SPIKES;

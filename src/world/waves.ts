@@ -22,7 +22,7 @@ const WAVE_BODY = `
   float gx = 0.0; float gz = 0.0;
 
   // Islands shelter their shallows.
-  float lee = 1.0;
+  float lee = 1.0; float open = 1.0;
   for (int i = 0; i < ISLE_COUNT; i++) {
     float ax = x - uIsles[i].x; float az = z - uIsles[i].y;
     lee *= 0.1 + 0.9 * smoothstep(uIsles[i].z, uIsles[i].w, sqrt(ax * ax + az * az));
@@ -45,7 +45,7 @@ const WAVE_BODY = `
       float u = (along + across * across * 0.12 / uSurgeB[i].w - uSurgeB[i].x) / uSurgeB[i].z;
       if (u > -4.0 && u < 5.0) {
         float lat = 1.0 - smoothstep(uSurgeB[i].w * 0.2, uSurgeB[i].w, abs(across));
-        float amp = uSurgeB[i].y * thaw * (0.3 + 0.7 * lee) * lat;
+        float amp = uSurgeB[i].y * thaw * open * (0.3 + 0.7 * lee) * lat;
         float g = u > 0.0 ? 2.4 : 0.6;
         float e = exp(-g * u * u);
         float w = u - 2.2;

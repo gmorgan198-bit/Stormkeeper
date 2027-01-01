@@ -6,16 +6,19 @@ import { errorText, showError } from './core/errors';
 import { FpsMeter } from './core/fps';
 import { Audio } from './core/audio';
 import { Hud } from './core/hud';
-import { Input, POWER_IDS } from './core/input';
+import { Input, type PowerId } from './core/input';
+import { damp, lerp } from './core/math';
 import { ResolutionScaler } from './core/resolution';
 import { PROFILES, loadSettings, saveSettings } from './core/settings';
-import { Director } from './game/director';
+import { Adventure } from './game/adventure';
+import { CAMPS, CHESTS, SHARDS } from './game/journal';
 import { Creature } from './creature/creature';
 import { Physics } from './physics';
-import { Player } from './player';
+import { Player, type AirJump } from './player';
 import { Fx } from './powers/fx';
 import { Powers } from './powers/powers';
-import { SPAWN, terrainHeight } from './world/layout';
+import { Landmarks } from './world/landmarks';
+import { PLACES, SPAWN, terrainHeight } from './world/layout';
 import { Floaters } from './world/floaters';
 import { Particles } from './world/particles';
 import { Rain } from './world/rain';
@@ -26,6 +29,9 @@ import { Terrain } from './world/terrain';
 import { frostFerns, groundGrain, waterDetail } from './world/textures';
 import { Water } from './world/water';
 import { WaveField } from './world/waves';
+
+/** What the second jump becomes in each element. */
+const AIR: Record<PowerId, AirJump> = { surge: { up: 1.1, dash: 0, count: 1 }, gale: { up: 1.28, dash: 0, count: 1 }, frost: { up: 0.95, dash: 0, count: 2 }, bolt: { up: 0.8, dash: 10, count: 1 } };
 
 export class Game {
   settings = loadSettings();
@@ -47,15 +53,19 @@ export class Game {
   fx!: Fx;
   powers!: Powers;
   ruins!: Ruins;
-  director!: Director;
+  landmarks!: Landmarks;
+  adventure!: Adventure;
   rain!: Rain;
   audio?: Audio;
+  /** Seconds that a heavy blow holds the world still. */
+  hitStop = 0;
   paused = false;
   playing = false;
   private fps = new FpsMeter();
   private last = 0;
   private waterSegments = 0;
-  private rogue = 14;
+  private rogue = 50;
+  private slow = 1;
   private spray = 0;
   private resolution = new ResolutionScaler();
   /** Fixed sharpness while testing, so that a slow machine does not blur screenshots. */
@@ -68,13 +78,22 @@ export class Game {
     this.renderer.toneMapping = NeutralToneMapping;
     this.renderer.shadowMap.type = PCFShadowMap;
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); showError('The graphics context was lost. Reload to continue.'); });
-    this.hud = new Hud(ui, POWER_IDS, this.settings, {
-      power: (id) => this.input.pressPower(id), jump: (d) => this.input.pressJump(d), start: () => this.start(),
+    this.hud = new Hud(ui, this.settings, {
+      start: () => this.start(),
       pause: (open) => { this.paused = open; this.input.enabled = !open; this.input.reset(); if (open) this.audio?.suspend(); else this.audio?.unlock(); },
-      restart: () => this.restart(),
+      startOver: () => this.restart(),
       settings: () => this.applySettings(),
+      view: () => {
+        const { journal, goal, canTravel } = this.adventure, { position: p, facing } = this.player;
+        return {
+          places: journal.places, cleared: new Set([...PLACES.map((x) => x.id)].filter((id) => !CAMPS.some((c) => c.id === id) || journal.camps.has(id))), x: p.x, z: p.z, facing, canTravel, goal: goal.kind === 'done' ? null : goal,
+          stats: [['Places', `${journal.places.size} of ${PLACES.length}`], ['Camps cleared', `${journal.camps.size} of ${CAMPS.length}`], ['Chests', `${journal.chests.size} of ${CHESTS.length}`], ['Shards', `${journal.shards.size} of ${SHARDS.length}`], ['Power', `${journal.level}`]],
+        };
+      },
+      travel: (id) => this.adventure.travel(id),
     });
     this.input = new Input(canvas, this.hud.stick, this.hud.knob);
+    this.hud.input = this.input;
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.playing) { this.hud.openMenu(); } });
   }
@@ -98,16 +117,20 @@ export class Game {
     this.player = new Player(this.physics, this.waves, this.living, this.spawnPoint());
     this.camera = new FollowCamera(this.physics, this.waves);
     this.fx = new Fx(this.scene);
+    this.landmarks = new Landmarks(this.scene, this.physics, this.particles, grain);
+    this.landmarks.onBounce.push((at) => { this.audio?.play('boing', at); this.creature.jump(1); });
     this.creature = new Creature(this.scene);
     this.powers = new Powers(this, { ferns, detail });
     this.ruins = new Ruins(this.scene, this.physics, this.particles, grain);
     this.powers.onHit.push((h) => this.ruins.hit(h));
     this.powers.aimables.push(() => this.looseBodies(), () => this.ruins.aimables());
     this.powers.onCast.push((id) => this.creature.play(id));
+    this.powers.onBurst.push((id) => { this.creature.play(id, true); this.audio?.play(({ surge: 'splashring', gale: 'updraft', frost: 'crystal', bolt: 'zap' } as const)[id]); });
     this.rain = new Rain(this.scene);
-    this.director = new Director(this, grain);
-    this.hud.camera = this.camera.camera;
     this.audio = new Audio();
+    this.adventure = new Adventure(this, grain);
+    this.hud.camera = this.camera.camera;
+    this.choose('surge', true);
     this.powers.onCast.push((id) => this.audio?.play(id));
     this.powers.lightning.onStroke.push((at, first) => this.audio?.play(first ? 'strike' : 'restrike', at));
     this.powers.ice.onCreak.push((at, force) => this.audio?.play(force > 0.9 ? 'icebreak' : 'creak', at));
@@ -140,14 +163,24 @@ export class Game {
   private titleView(dt: number) {
     this.titleClock += dt;
     const a = 0.75 + this.titleClock * 0.045, cam = this.camera.camera;
-    cam.position.set(Math.sin(a) * 58, 9 + Math.sin(this.titleClock * 0.3), Math.cos(a) * 58);
-    cam.lookAt(0, 6, 0);
+    cam.position.set(Math.sin(a) * 112, 24 + Math.sin(this.titleClock * 0.3) * 2, Math.cos(a) * 112);
+    cam.lookAt(0, 9, 0);
   }
 
-  private spawnPoint() { return new Vector3(SPAWN.x, terrainHeight(SPAWN.x, SPAWN.z) + 1.2, SPAWN.z); }
+  spawnPoint() { return new Vector3(SPAWN.x, terrainHeight(SPAWN.x, SPAWN.z) + 1.2, SPAWN.z); }
 
-  start() { this.audio?.unlock(); this.director.start(); this.camera.snap(this.player.position, 0.35); this.playing = true; this.input.enabled = true; this.hud.hideTitle(); }
-  restart() { this.player.place(this.spawnPoint()); this.waves.surges.length = 0; this.waves.ices.length = 0; this.powers.reset(); this.living.reset(); this.ruins.reset(); this.director.start(); }
+  start() {
+    this.audio?.unlock(); this.adventure.begin();
+    if (this.adventure.journal.places.has('court')) this.adventure.arrive('court'); else this.camera.snap(this.player.position, 0);
+    this.playing = true; this.input.enabled = true; this.hud.hideTitle();
+  }
+  /** Forgets everything and begins again on the beach. */
+  restart() {
+    this.player.place(this.spawnPoint()); this.waves.surges.length = 0; this.waves.ices.length = 0; this.powers.reset(); this.living.reset(); this.ruins.reset(); this.landmarks.reset();
+    this.adventure.startOver(); this.choose('surge', true); this.camera.snap(this.player.position, 0);
+  }
+  choose(id: PowerId, quiet = false) { this.powers.current = id; this.player.airJump = AIR[id]; this.hud.choose(id, quiet); if (!quiet) this.audio?.play('select'); }
+  get weather() { return this.adventure.weather; }
 
   private applySettings() {
     saveSettings(this.settings);
@@ -195,23 +228,35 @@ export class Game {
   update(dt: number) {
     this.input.poll(dt);
     const w = this.camera.toWorld(this.input.move.x, this.input.move.y);
+    // Time thickens while you choose an element, and stops for a beat when something heavy lands.
+    this.hitStop -= dt;
+    this.slow = lerp(this.slow, this.hud.choosing ? 0.3 : 1, damp(14, dt));
+    const real = dt; dt *= this.hitStop > 0 ? 0.12 : this.slow;
     this.player.setIntent(w.x, w.z, this.input.takeJump(), this.input.jumpHeld);
-    for (let id = this.input.takePower(); id; id = this.input.takePower()) this.powers.cast(id, w);
+    const pick = this.input.takeChoice(), burst = this.input.takeBurst(), { powers, adventure } = this;
+    if (pick && pick !== powers.current) this.choose(pick);
+    if (this.input.takeLock()) adventure.toggleLock();
+    if (adventure.fallen) this.player.setIntent(0, 0, false, false);
+    powers.hold(this.input.castHeld && !adventure.fallen);
+    // A great power that is still gathering answers with the quick one instead.
+    if (burst && !adventure.fallen && !(burst === 'big' && powers.cast(powers.current, w))) powers.burst();
     this.powers.update(dt);
-    for (const id of POWER_IDS) this.hud.cooldown(id, this.powers.ready[id]);
+    this.player.speedScale = powers.streaming ? 0.72 : 1;
+    this.hud.ability(powers.quick[powers.current], powers.ready[powers.current], this.input.charge);
     this.physics.update(dt);
     this.player.interpolate();
     const { position, facing, velocity, motion } = this.player, slope = this.waves.sample(position.x, position.z);
-    this.creature.update(dt, { position, facing, velocity, motion, ground: Math.max(terrainHeight(position.x, position.z), slope.y, this.living.footing(position.x, position.z, slope.y) ?? -99), slopeX: slope.nx, slopeZ: slope.nz });
-    this.camera.update(dt, this.player.position, this.player.velocity, this.input.takeLook(), this.input.lookIdle);
+    this.creature.update(dt, { position, facing, velocity, motion, ground: Math.max(terrainHeight(position.x, position.z), slope.y, this.living.footing(position.x, position.z, slope.y) ?? -99), slopeX: slope.nx, slopeZ: slope.nz, stream: powers.streaming, pitch: powers.pitch, watch: adventure.target?.position ?? adventure.interest });
+    this.camera.update(real, this.player.position, this.player.velocity, this.input.takeLook(), this.input.lookIdle, motion === 'air' || motion === 'glide', adventure.target?.position ?? null, this.creature.dip, !!powers.streaming);
     this.floaters.update();
     this.ruins.update(dt);
     this.wake(dt);
     this.rogueWaves(dt);
-    this.director.update(dt);
+    this.landmarks.update(dt, this.physics.displayTime, this.player, adventure.journal.places.has('court'));
+    this.adventure.update(dt);
     this.audio?.update(dt, this);
     this.powers.draw(dt);
-    this.living.rain = Math.max(0, (this.director.challenge.storm - 0.4) * 1.6);
+    this.living.rain = Math.max(0, (this.weather - 0.4) * 1.6);
     this.living.draw(dt, this.particles);
     this.fx.update(dt);
     this.particles.setViewport(this.renderer.domElement.height, this.camera.camera.fov);
@@ -223,12 +268,23 @@ export class Game {
     this.sky.update(dt, this.physics.displayTime, this.player.position, this.camera.camera.position);
   }
 
+  /** The element in hand gives the second jump its push. */
+  private airBurst() {
+    const p = this.player, at = tmp.copy(p.position).setY(p.position.y - 0.8), pt = this.particles;
+    switch (this.powers.current) {
+      case 'surge': pt.emit({ at, count: 46, spread: 0.25, velocity: tmp2.set(0, -6, 0), scatter: 2.6, gravity: 9, life: 0.8, size: 0.16, look: 'drop', color: [0.8, 0.97, 1], alpha: 0.95 }); pt.emit({ at, count: 8, spread: 0.4, velocity: tmp2.set(0, -3, 0), scatter: 1.4, life: 0.9, size: 0.9, grow: 1.5, look: 'mist', color: [0.9, 0.99, 1], alpha: 0.4 }); break;
+      case 'gale': for (let i = 0; i < 20; i++) { const a = i * 0.63; pt.emit({ at, count: 1, spread: 0.2, velocity: tmp2.set(Math.cos(a) * 5, -2.5, Math.sin(a) * 5), scatter: 0.6, life: 0.8, size: 0.7, grow: 1.5, look: 'mist', color: [0.9, 1, 0.94], alpha: 0.35 }); } this.fx.ring(at, 3, 0xc9ffe0, 0.45); break;
+      case 'frost': pt.emit({ at, count: 30, spread: 0.45, velocity: tmp2.set(0, -1, 0), scatter: 3, gravity: 7, life: 0.9, size: 0.17, look: 'spark', color: [0.78, 0.96, 1], alpha: 1, glow: 0.9 }); this.fx.ring(at, 1.6, 0xbdefff, 0.5); break;
+      case 'bolt': pt.emit({ at, count: 30, spread: 0.3, velocity: tmp2.copy(p.velocity).multiplyScalar(-0.35), scatter: 5, gravity: 5, life: 0.5, size: 0.17, look: 'spark', color: [0.75, 0.9, 1], alpha: 1, glow: 1 }); this.fx.ring(at, 2.2, 0xffe89a, 0.35); break;
+    }
+  }
+
   private *looseBodies() { for (const a of this.floaters.all()) yield { position: a.position, priority: 0 }; }
 
   /** Every so often a giant wave crosses the open sea. */
   private rogueWaves(dt: number) {
-    if (this.director.challenge.phase !== 'beacons' || (this.rogue -= dt) > 0) return;
-    this.rogue = 34;
+    if (!this.playing || (this.rogue -= dt) > 0) return;
+    this.rogue = 70;
     this.giantWave(Math.random() * 1.2 - 0.6, 7.5);
   }
 
@@ -241,6 +297,7 @@ export class Game {
   /** Spray and splashes around the player. */
   private wake(dt: number) {
     const p = this.player, e = p.events;
+    if (e.jumped) { this.creature.jump(e.jumped); if (e.jumped > 1) this.airBurst(); }
     const sea = this.waves.sample(p.position.x, p.position.z).y;
     if (e.splashed > 2) {
       this.particles.emit({ at: tmp.set(p.position.x, sea, p.position.z), count: 10 + e.splashed * 2, spread: 0.5, velocity: tmp2.set(0, 2 + e.splashed * 0.25, 0), scatter: 2.4, gravity: 12, life: 0.8, size: 0.3, color: [0.85, 0.95, 1] });
@@ -254,8 +311,11 @@ export class Game {
     }
     if (e.jumped) this.audio?.play('jump');
     if (e.splashed > 3) this.audio?.play('splash');
-    if (e.landed > 3) { this.creature.land(e.landed); this.audio?.play('land'); }
-    e.jumped = false; e.landed = 0; e.splashed = 0;
+    if (e.landed > 3) {
+      this.creature.land(e.landed); this.audio?.play('land');
+      if (e.landed > 8 && !p.slip) this.particles.emit({ at: tmp.copy(p.position).setY(p.position.y - 0.85), count: Math.round(e.landed * 0.7), spread: 0.35, velocity: tmp2.set(0, 0.7, 0), scatter: 2.6, life: 0.7, size: 0.55, grow: 1.3, look: 'mist', color: [0.86, 0.81, 0.68], alpha: 0.4 });
+    }
+    e.jumped = 0; e.landed = 0; e.splashed = 0;
   }
 }
 const tmp = new Vector3(), tmp2 = new Vector3();

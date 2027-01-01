@@ -69,6 +69,26 @@ charge. Powers write to it, it changes by itself, and the drawing, the player an
 | Wildfire | Bolt at dry grass |
 | Steam | Water or frost on fire |
 
+## Exploring and fighting
+
+The island defence (milestone 5) is gone, as asked. The beacons, the timer and the final wave went with it; what follows replaces them.
+
+- **The island.** The main island is twice as wide, with a 30 m mountain, a waterfall, a pool, an inlet, graded stone paths and nine
+  places to walk to. Landmarks: a turbine at the summit, a ring of standing stones, a lighthouse, a bridge, giant bones and a wrecked boat.
+  The two outer islands are places ten and eleven. Springy mushrooms throw you upward.
+- **Something to find.** Nine chests: one behind the waterfall, five sealed until the right element is used nearby, three sealed until the
+  place is cleared. 64 shards. Hearts and power grow. The map shows what you found and lets you travel there. Saved on the device.
+- **Foes.** Gloomlings lunge, Hexers throw orbs that wind sends back, Boulderbacks slam ground that is marked first. Murkmaw guards
+  Ember Hollow and the Storm Warden guards Stormwatch. They give up if you leave.
+- **Powers, third version.** One element in hand, used four ways: held stream, quick burst, great power (the earlier four), and its
+  own second jump. Everything in the combinations table above still works.
+- **Controls.** One large button, a burst button with its two recharges on it, an element wheel that slows time, lock-on, hearts, a goal
+  with an arrow, place names, health bars, and a menu with map, powers and settings.
+- **Movement.** Lower pull at the top of a jump, a slower and eased fall, a softer glide. Landings squash and bounce on a loose spring.
+  Turns lean up to about 30 degrees. Feet are planted and the legs solved from them, and the upper body, tail and arms follow on springs.
+  Also new: idle habits, a somersault on the second jump, and a head that watches what is near.
+- Trees between you and the camera thin out.
+
 ## Problems met and what was done
 
 - three-pinata leaves small holes in the caps of cylinders. Each piece is convex, so its surface is rebuilt from the
@@ -87,18 +107,18 @@ From `npm run bench`, desktop Chromium with the CPU slowed 4x, game logic and ph
 
 | Scene | Median | 95th percentile | Worst |
 |---|---|---|---|
-| On the island | 5.7 ms | 8.1 ms | 9.9 ms |
-| Storm with a giant wave and enemies | 6.6 ms | 8.2 ms | 9.9 ms |
-| Ruins collapsing after one Bolt | 17.1 ms | 30.0 ms | 38.2 ms |
-| All four powers at once | 11.6 ms | 16.9 ms | 25.4 ms |
-| Grass fire with two whirlwinds | 8.7 ms | 12.3 ms | 14.6 ms |
+| On the island | 2.3 ms | 3.1 ms | 4.0 ms |
+| Storm, giant wave and 12 foes | 2.7 ms | 3.9 ms | 10.2 ms |
+| Water stream at a crowd | 3.1 ms | 4.3 ms | 7.1 ms |
+| Chain lightning | 2.8 ms | 3.9 ms | 4.8 ms |
+| Ruins collapsing after a great bolt | 6.8 ms | 10.5 ms | 16.0 ms |
+| All four great powers at once | 4.0 ms | 6.8 ms | 11.3 ms |
+| Grass fire with two whirlwinds | 3.3 ms | 4.3 ms | 6.0 ms |
 
-The test machine was about three times slower for these than when milestone 6 was measured (1.8, 1.7 and 5.7 ms). The
-earlier version, run again alongside, gave 4.4 to 5.9 ms idle, so idle cost is about unchanged. The first collision
-between stones used to stall for about 140 ms while the browser compiled that physics; it now happens behind the title.
+The speed of the test machine varies from day to day by up to three times, so compare rows with each other, not with older tables.
 
-Drawing (measured before the new powers): about 40 draw calls and 200k triangles on high, 25 and 100k on low. Download: about 1.9 MB compressed, most
-of it the physics engine.
+Drawing, looking across the island: 85 draw calls and 287k triangles on high, 67 and 160k on low. Download: about 1.9 MB
+compressed, most of it the physics engine.
 
 ## Publishing: steps for the repository owner
 
@@ -115,8 +135,11 @@ of it the physics engine.
 - **GPU driver differences.** Shaders ran on SwiftShader only, not on Adreno, Mali or PowerVR.
 - **Sound.** The code runs without errors, but nobody has listened to it. Volumes and tone are guesses.
 - **Vibration, full screen, Add to Home screen, and Android's edge-swipe back gesture** near the joystick.
-- **Difficulty with a person playing.** The automated player teleports between beacons, a second test runs the route, and neither plays like a person. Enemy
-  pressure and the finale need a human opinion.
+- **Difficulty and balance with a person playing.** Tests check that each foe can hurt and be hurt, that slams can be dodged and that every
+  path can be walked. They do not play a guardian fight from start to finish. Damage, health and timing are guesses.
+- **How the controls feel under real thumbs**: button sizes, the wheel, sliding on the big button to aim, and lock-on.
+- **How the movement feels.** Poses were checked in still frames, not by watching it run at full speed.
+- **Saved progress** was tested by reloading, not across a browser update or with storage blocked.
 - **Automatic resolution scaling** is unit tested, but not seen reacting to a real slow GPU.
 - **The new powers on a real phone.** Their transparent layers fill much of the screen, which only a phone's GPU can judge.
   Ice, fire and wet ground add work for each pixel of sea and land they cover.
@@ -124,4 +147,4 @@ of it the physics engine.
 
 ## Ideas for later
 
-- More islands and challenges, a practice mode, control size and sensitivity settings.
+- Defending points again as an optional event, more islands, control size and sensitivity settings.
