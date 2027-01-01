@@ -33,7 +33,7 @@ export class Finds {
     this.glow = new InstancedMesh(new SphereGeometry(0.52, 7, 5), new ShaderMaterial({
       transparent: true, depthWrite: false, blending: AdditiveBlending,
       vertexShader: 'varying float vF; void main() { vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0); vF = max(0.0, dot(normalize(normalMatrix * normal), normalize(-mv.xyz))); gl_Position = projectionMatrix * mv; }',
-      fragmentShader: 'varying float vF; void main() { gl_FragColor = vec4(vec3(0.20, 0.75, 0.72) * pow(vF, 2.5) * 0.55, 1.0); }',
+      fragmentShader: 'varying float vF; void main() { gl_FragColor = vec4(vec3(0.20, 0.75, 0.72) * pow(max(vF, 0.0), 2.5) * 0.55, 1.0); }',
     }), SHARDS.length);
     this.lights = new InstancedMesh(new SphereGeometry(0.16, 8, 6), new MeshBasicMaterial({ color: 0xffffff }), this.motes.length);
     for (const m of [this.gems, this.glow, this.lights]) m.frustumCulled = false;
@@ -52,7 +52,7 @@ export class Finds {
       const shell = new Mesh(new SphereGeometry(1.25, 24, 16).translate(0, 0.55, 0), new ShaderMaterial({
         transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { uColor: { value: new Color(SEAL_COLOR[chest.seal ?? 'guard']) }, uPower: { value: 0 }, uTime: { value: 0 } },
         vertexShader: 'varying vec3 vP; varying float vF; void main() { vP = position; vec4 mv = modelViewMatrix * vec4(position, 1.0); vF = 1.0 - abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz))); gl_Position = projectionMatrix * mv; }',
-        fragmentShader: 'varying vec3 vP; varying float vF; uniform vec3 uColor; uniform float uPower; uniform float uTime; void main() { float band = smoothstep(0.86, 1.0, sin(vP.y * 9.0 - uTime * 2.0 + sin(atan(vP.x, vP.z) * 3.0 + uTime) * 0.9)); gl_FragColor = vec4(uColor * uPower * (pow(vF, 2.2) * 0.9 + band * 0.4 + 0.05), 1.0); }',
+        fragmentShader: 'varying vec3 vP; varying float vF; uniform vec3 uColor; uniform float uPower; uniform float uTime; void main() { float band = smoothstep(0.86, 1.0, sin(vP.y * 9.0 - uTime * 2.0 + sin(atan(vP.x, vP.z) * 3.0 + uTime) * 0.9)); gl_FragColor = vec4(uColor * uPower * (pow(max(vF, 0.0), 2.2) * 0.9 + band * 0.4 + 0.05), 1.0); }',
       }));
       shell.renderOrder = 4; g.add(shell); scene.add(g);
       physics.fixed(RAPIER.ColliderDesc.cuboid(0.62, 0.45, 0.42).setTranslation(at.x, at.y + 0.45, at.z));

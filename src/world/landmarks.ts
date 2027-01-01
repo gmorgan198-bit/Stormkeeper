@@ -100,7 +100,7 @@ export class Landmarks {
     this.sweep = new Mesh(new CylinderGeometry(7, 0.4, 70, 20, 1, true).rotateZ(-Math.PI / 2).translate(35, 0, 0), new ShaderMaterial({
       transparent: true, depthWrite: false, side: DoubleSide, blending: AdditiveBlending, uniforms: { uPower: { value: 0 } },
       vertexShader: 'varying float vX; varying float vEdge; void main() { vX = position.x / 70.0; vec4 mv = modelViewMatrix * vec4(position, 1.0); vEdge = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz))); gl_Position = projectionMatrix * mv; }',
-      fragmentShader: 'varying float vX; varying float vEdge; uniform float uPower; void main() { gl_FragColor = vec4(vec3(1.0, 0.86, 0.55) * uPower * pow(1.0 - vX, 1.7) * vEdge * vEdge * 0.5, 1.0); }',
+      fragmentShader: 'varying float vX; varying float vEdge; uniform float uPower; void main() { gl_FragColor = vec4(vec3(1.0, 0.86, 0.55) * uPower * pow(max(1.0 - vX, 0.0), 1.7) * vEdge * vEdge * 0.5, 1.0); }',
     }));
     this.sweep.position.copy(this.lampAt); this.sweep.renderOrder = 5; this.sweep.visible = false; scene.add(this.sweep);
 
@@ -206,11 +206,11 @@ export class Landmarks {
         void main() { vUv = uv; float drop = smoothstep(0.25, 1.0, uv.x); vec3 p = position + normal * (sin(uv.x * 30.0 - uTime * 9.0 + uv.y * 4.0) * 0.07 + sin(uv.y * 9.0 + uTime * 3.0) * 0.09) * drop; vW = p; vN = normal; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
       fragmentShader: `precision highp float; varying vec2 vUv; varying vec3 vW; varying vec3 vN; uniform float uTime; uniform sampler2D uNoise; ${SKY_GLSL}
         void main() {
-          float fallen = smoothstep(0.25, 1.0, vUv.x), run = vUv.x < 0.25 ? vUv.x * 2.2 - uTime * 0.32 : pow((vUv.x - 0.25) / 0.75, 0.7) * 2.0 - uTime * 0.85;
+          float fallen = smoothstep(0.25, 1.0, vUv.x), run = vUv.x < 0.25 ? vUv.x * 2.2 - uTime * 0.32 : pow(max((vUv.x - 0.25) / 0.75, 0.0), 0.7) * 2.0 - uTime * 0.85;
           float a = texture2D(uNoise, vec2(vUv.y * 0.42, run * 0.42)).a, b = texture2D(uNoise, vec2(vUv.y * 1.3 + 0.3, run * 0.9)).a, strands = a * 0.6 + b * 0.4;
           vec3 V = normalize(cameraPosition - vW), N = normalize(vN); if (dot(N, V) < 0.0) N = -N;
           float foam = clamp(smoothstep(0.50 - 0.20 * fallen, 0.66, strands) + fallen * 0.25 + smoothstep(0.72, 1.0, abs(vUv.y)) * 0.5, 0.0, 1.0);
-          vec3 c = mix(vec3(0.05, 0.42, 0.50), skyColor(reflect(-V, N)), 0.25 + 0.45 * pow(1.0 - max(dot(N, V), 0.0), 3.0));
+          vec3 c = mix(vec3(0.05, 0.42, 0.50), skyColor(reflect(-V, N)), 0.25 + 0.45 * pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 3.0));
           c = mix(c * (1.0 - 0.5 * uNight), vec3(0.90, 0.98, 1.0) * (1.0 - uStorm * 0.35) * mix(vec3(1.0), vec3(0.26, 0.36, 0.54), uNight), foam) + uFlash * 0.25;
           // It tears into strands towards the bottom and the edges.
           float body = smoothstep(0.0, 0.05, vUv.x) * smoothstep(1.0, 0.82 - 0.25 * (1.0 - strands), abs(vUv.y)) * mix(1.0, smoothstep(0.34, 0.56, strands + 0.13), fallen * 0.9) * smoothstep(1.0, 0.93, vUv.x);

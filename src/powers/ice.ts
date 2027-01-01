@@ -56,7 +56,7 @@ export class Ice {
           vec3 eye = normalize(cameraPosition - vIce.xyz), wn = normalize((vec4(normal, 0.0) * viewMatrix).xyz); float shine;
           vec3 ice = iceColor(wn, eye, vIce.xz * 0.6 + vIce.y * vec2(0.9, 0.5), smoothstep(0.45, 1.0, vIce.w) * 0.5, 0.0, shine);
           // Light soaks through and comes out turquoise.
-          ice = mix(ice, mix(vec3(0.12, 0.60, 0.76), vec3(0.76, 0.97, 1.0), pow(1.0 - abs(dot(wn, eye)), 1.5)) * (1.0 - uStorm * 0.35), 0.6);
+          ice = mix(ice, mix(vec3(0.12, 0.60, 0.76), vec3(0.76, 0.97, 1.0), pow(max(1.0 - abs(dot(wn, eye)), 0.0), 1.5)) * (1.0 - uStorm * 0.35), 0.6);
           diffuseColor = vec4(ice * 0.7, 0.88); totalEmissiveRadiance += ice * (0.28 + 0.35 * shine);`);
     };
     this.mesh = new InstancedMesh(g, m, SPIKES);

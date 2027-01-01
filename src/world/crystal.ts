@@ -21,7 +21,7 @@ export class Crystal {
     this.beam = new Mesh(beamGeometry, new ShaderMaterial({
       transparent: true, depthWrite: false, side: DoubleSide, blending: AdditiveBlending, uniforms: { uColor: { value: new Color(hex) }, uPower: { value: 0 } },
       vertexShader: 'varying vec2 vUv; varying float vEdge; void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vEdge = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz))); gl_Position = projectionMatrix * mv; }',
-      fragmentShader: 'varying vec2 vUv; varying float vEdge; uniform vec3 uColor; uniform float uPower; void main() { gl_FragColor = vec4(uColor * uPower * vEdge * vEdge * pow(1.0 - vUv.y, 1.6) * 0.85, 1.0); }',
+      fragmentShader: 'varying vec2 vUv; varying float vEdge; uniform vec3 uColor; uniform float uPower; void main() { gl_FragColor = vec4(uColor * uPower * vEdge * vEdge * pow(max(1.0 - vUv.y, 0.0), 1.6) * 0.85, 1.0); }',
     }));
     this.beam.visible = false; this.beam.renderOrder = 5;
     this.halo = new Mesh(new TorusGeometry(1.25, 0.05, 6, 28).rotateX(Math.PI / 2), new MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.2 }));

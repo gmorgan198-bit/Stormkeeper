@@ -68,7 +68,8 @@ export class Scarf {
         dir.subVectors(p[Math.min(i + 1, NODES - 1)]!, p[Math.max(i - 1, 0)]!).normalize();
         // Ribbon width leans sideways, twisting along its length.
         across.set(0, 1, 0).addScaledVector(side, Math.sin(time * 3 + i * 0.5 + t) * 0.5).addScaledVector(dir, -dir.y).normalize();
-        nrm.crossVectors(dir, across).normalize();
+        if (across.lengthSq() < 0.5) across.copy(side); // A ribbon hanging straight down has no up of its own.
+        nrm.crossVectors(dir, across).normalize(); if (nrm.lengthSq() < 0.5) nrm.set(0, 1, 0);
         const w = (0.032 + 0.045 * Math.sin((i / (NODES - 1)) * 2.4)) * (i === NODES - 1 ? 0.75 : 1), b = (t * NODES + i) * 2;
         const cut = i === NODES - 1 ? 0.09 : 0; // A slanted, swallow-tail end.
         this.pos.setXYZ(b, p[i]!.x + across.x * w + dir.x * cut, p[i]!.y + across.y * w + dir.y * cut, p[i]!.z + across.z * w + dir.z * cut);

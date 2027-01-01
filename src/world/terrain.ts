@@ -189,7 +189,7 @@ function ground(grain: Texture, ferns: Texture) {
             diffuseColor.rgb *= 1.0 - 0.42 * wet;
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.04, 0.04) + 0.05 * fine.a, smoothstep(0.08, 0.6, living.b + (fine.a - 0.5) * 0.5) * 0.93);
             vec3 eye = normalize(cameraPosition - vLand);
-            ember += mix(vec3(0.42, 0.55, 0.62), vec3(0.16, 0.21, 0.26), uStorm) * wet * (0.03 + 0.40 * pool) * pow(1.0 - max(eye.y, 0.0), 2.0);
+            ember += mix(vec3(0.42, 0.55, 0.62), vec3(0.16, 0.21, 0.26), uStorm) * wet * (0.03 + 0.40 * pool) * pow(max(1.0 - max(eye.y, 0.0), 0.0), 2.0);
             // Frost creeps out along its own branches before it closes over.
             vec3 f = texture2D(uFerns, vLand.xz * 0.17).rgb, f2 = texture2D(uFerns, vLand.xz * 0.41 + 0.3).rgb;
             float solid = smoothstep(0.35, 0.8, living.r + (soft.a - 0.5) * 0.35) * (0.72 + 0.28 * soft.a);

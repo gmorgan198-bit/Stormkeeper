@@ -35,14 +35,14 @@ export class Phoenix {
           // Slow on the way down, quick on the way up, with the tips behind the shoulders.
           float beat = uTime * 9.0, flap = sin(beat - a * 1.1) + 0.25 * sin(2.0 * beat - a * 1.6);
           if (position.z < 0.5) {
-            float chord = mix(1.45, 0.5, pow(a, 1.3)) * (1.0 + 0.22 * abs(sin(a * 26.0)) * smoothstep(0.25, 0.6, a) * v), sweep = pow(a, 2.0) * 1.5 - sin(a * 3.1416) * 0.45;
-            p = vec3(u * 3.9 * (1.0 - 0.12 * max(0.0, flap) * a), flap * pow(a, 1.35) * 1.3 + 0.9 * pow(a, 1.2) + 0.3 * sin(a * 3.14) - v * v * 0.18, 0.55 - sweep - v * chord);
+            float chord = mix(1.45, 0.5, pow(max(a, 0.0), 1.3)) * (1.0 + 0.22 * abs(sin(a * 26.0)) * smoothstep(0.25, 0.6, a) * v), sweep = pow(max(a, 0.0), 2.0) * 1.5 - sin(a * 3.1416) * 0.45;
+            p = vec3(u * 3.9 * (1.0 - 0.12 * max(0.0, flap) * a), flap * pow(max(a, 0.0), 1.35) * 1.3 + 0.9 * pow(max(a, 0.0), 1.2) + 0.3 * sin(a * 3.14) - v * v * 0.18, 0.55 - sweep - v * chord);
           } else if (position.z < 1.5) {
             // Three long plumes
             float k = floor((u * 0.5 + 0.5) * 2.999) - 1.0, q = fract((u * 0.5 + 0.5) * 2.999) * 2.0 - 1.0;
             p = vec3(k * (0.18 + v * 0.95) + q * (0.10 + 0.24 * sin(v * 2.6)), sin(uTime * 7.0 - v * 4.5 + k) * 0.35 * v, -0.75 - v * (3.1 - abs(k) * 0.7));
           } else {
-            float r = 0.34 * sin(3.1416 * pow(v, 0.75)) + 0.02, ang = u * 3.1416;
+            float r = 0.34 * sin(3.1416 * pow(max(v, 0.0), 0.75)) + 0.02, ang = u * 3.1416;
             p = vec3(cos(ang) * r, sin(ang) * r + 0.22 * smoothstep(0.7, 1.0, v), mix(-0.95, 1.35, v));
           }
           p *= 0.35 + 0.65 * uForm;

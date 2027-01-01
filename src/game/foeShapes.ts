@@ -106,7 +106,7 @@ export function crowd(kind: FoeKind | 'coil', count: number) {
         }`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGlow; varying vec4 vAct; uniform vec3 uRim;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.50, 0.86, 1.0), vAct.w * 0.85);')
-      .replace('#include <emissivemap_fragment>', `float rim = pow(1.0 - max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0), 2.0);
+      .replace('#include <emissivemap_fragment>', `float rim = pow(max(1.0 - max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0), 0.0), 2.0);
         totalEmissiveRadiance += vColor.rgb * vGlow * (1.0 - vAct.w * 0.7) + uRim * rim * (1.0 - vAct.w) + vec3(0.25, 0.6, 0.8) * rim * vAct.w;
         totalEmissiveRadiance += vec3(1.1, 0.22, 0.02) * vAct.z * (0.16 + rim) + vec3(1.0, 0.95, 0.9) * vAct.y * 0.85;`);
   };

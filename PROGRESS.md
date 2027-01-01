@@ -120,6 +120,10 @@ The island defence (milestone 5) is gone, as asked. The beacons, the timer and t
 
 ## Problems met and what was done
 
+- On a phone, a black block covered much of the view and followed the player. The likely cause: the creature's rim light took a power of a number
+  that rounding can push below zero, which gives "not a number" on some graphics chips, and the glow's blur spread that pixel.
+  Planting one such pixel here gave a matching picture. All such sums are now kept at zero or above, and the glow
+  discards broken pixels and fills them from their neighbours. The test machine never makes such pixels by itself, so a test plants one.
 - Three.js shares a compiled shader between materials whose patch code reads the same. Scoria first came out with the purple rim of other
   foes for that reason. The rim colour is now a value passed in, not text in the shader.
 

@@ -62,7 +62,7 @@ export class Whirlwinds {
       vertexShader: `uniform float uTime; uniform float uPower; varying vec3 vC; varying float vFace; varying float vLayer; ${AXIS}
         void main() {
           float h = position.y, layer = uv.y, grow = 0.25 + 0.75 * uPower;
-          float r = (0.42 + layer * 0.34 + pow(h, 1.7) * (2.6 + layer * 1.15)) * grow;
+          float r = (0.42 + layer * 0.34 + pow(max(h, 0.0), 1.7) * (2.6 + layer * 1.15)) * grow;
           r *= 1.0 + 0.09 * sin(h * 17.0 - uTime * 7.0 + layer * 2.0) + 0.3 * exp(-h * 14.0);
           vec2 c = axis(h, uTime);
           vec3 p = vec3(position.x * r + c.x, h * ${HEIGHT.toFixed(1)} * grow, position.z * r + c.y);
@@ -112,7 +112,7 @@ export class Whirlwinds {
       transparent: true, side: DoubleSide, uniforms: { ...env, uPower: { value: 0 }, uWet: { value: 0 }, uMood: { value: new Vector3() } },
       vertexShader: `attribute vec4 aSeed; uniform float uTime; uniform float uPower; uniform float uWet; uniform vec3 uMood; varying vec3 vColor; varying float vA; ${AXIS}
         void main() {
-          float h = fract(aSeed.x + uTime * (0.10 + aSeed.y * 0.16)), r = (0.8 + pow(h, 1.3) * 4.4 + aSeed.z * 1.6) * (0.3 + 0.7 * uPower);
+          float h = fract(aSeed.x + uTime * (0.10 + aSeed.y * 0.16)), r = (0.8 + pow(max(h, 0.0), 1.3) * 4.4 + aSeed.z * 1.6) * (0.3 + 0.7 * uPower);
           float a = aSeed.w * 6.283 + uTime * (6.5 - h * 3.6 + aSeed.y);
           vec2 c = axis(h, uTime);
           vec3 at = vec3(cos(a) * r + c.x, h * ${HEIGHT.toFixed(1)} * 0.92 * uPower, -sin(a) * r + c.y);

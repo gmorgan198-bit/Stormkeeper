@@ -84,7 +84,7 @@ export class Particles {
           } else if (vLook.x > 3.5) {
             // Wide at the root and drawn to a tip that wavers; torn from the edges as it burns out.
             float y = 0.5 - 0.5 * p.y, sway = (texture2D(uNoise, vec2(y * 0.35 - vLook.z * 0.5, vLook.y)).a - 0.5) * 1.3 * y;
-            float body = 1.0 - abs(p.x + sway) / (0.72 * pow(1.0 - y, 0.75) + 0.03);
+            float body = 1.0 - abs(p.x + sway) / (0.72 * pow(max(1.0 - y, 0.0), 0.75) + 0.03);
             float n = texture2D(uNoise, p * 0.22 + vec2(vLook.y, vLook.z * 0.5 + vLook.y)).a;
             shape = smoothstep(0.0, 0.5, body - vLook.z * 0.5 + (n - 0.5) * 1.1) * smoothstep(0.0, 0.18, y);
             float heat = clamp(body * 1.2 - y * 0.6 - vLook.z * 0.5, 0.0, 1.0);

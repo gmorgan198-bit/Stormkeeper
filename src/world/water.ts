@@ -93,7 +93,7 @@ void main() {
   vec3 N = normalize(vec3(-vShape.x - ripple.x, max(0.3, 1.0 - vShape.z), -vShape.y - ripple.y));
 
   float NV = max(dot(N, V), 0.02);
-  float fresnel = 0.02 + 0.9 * pow(1.0 - NV, 5.0);
+  float fresnel = 0.02 + 0.9 * pow(max(1.0 - NV, 0.0), 5.0);
   vec3 R = reflect(-V, N); R.y = abs(R.y) + 0.02;
   vec3 sky = skyColor(normalize(R));
 
@@ -111,7 +111,7 @@ void main() {
 
   vec3 H = normalize(V + uSunDir);
   float NH = max(dot(N, H), 0.0);
-  c += mix(mix(vec3(1.0, 0.86, 0.62), vec3(1.3, 0.55, 0.25), uDusk), vec3(0.34, 0.46, 0.66), uNight) * (pow(NH, 420.0) * 5.0 + pow(NH, 60.0) * 0.16) * (1.0 - uStorm * 0.85) * min(1.0, abs(uNight - 0.5) * 2.4);
+  c += mix(mix(vec3(1.0, 0.86, 0.62), vec3(1.3, 0.55, 0.25), uDusk), vec3(0.34, 0.46, 0.66), uNight) * (pow(max(NH, 0.0), 420.0) * 5.0 + pow(max(NH, 0.0), 60.0) * 0.16) * (1.0 - uStorm * 0.85) * min(1.0, abs(uNight - 0.5) * 2.4);
 
   // Foam: breaking crests, surge fronts, lines washing up the shore.
   vec2 lace = texture2D(uDetail, vRest * 0.075 + d1 * 0.03 + uTime * 0.006).ba;
@@ -167,14 +167,14 @@ void main() {
   // Current branches across the surface, flickering, and dies back along its own channels.
   if (uShockAge < 1.0) {
     vec2 rel = vWorld.xz - uShock.xy;
-    float r = length(rel) / uShock.z, spread = 1.0 - pow(1.0 - uShockAge, 4.0);
+    float r = length(rel) / uShock.z, spread = 1.0 - pow(max(1.0 - uShockAge, 0.0), 4.0);
     float beat = floor(uTime * 14.0);
     vec2 jump = vec2(sin(beat * 12.9), cos(beat * 7.3)) * 0.02;
     vec3 a = texture2D(uFerns, rel * 0.075 + 0.5 + jump).rgb, b = texture2D(uFerns, rel * 0.17 + jump * 3.0).rgb;
-    float channel = pow(a.r, 1.6) * 1.5 + pow(b.r, 2.2) * 0.7;
+    float channel = pow(max(a.r, 0.0), 1.6) * 1.5 + pow(max(b.r, 0.0), 2.2) * 0.7;
     float on = smoothstep(spread * 1.15 + 0.05, spread * 1.15 - 0.3, r + a.g * 0.25) * (1.0 - smoothstep(0.7, 1.0, r));
     float flicker = 0.55 + 0.45 * sin(uTime * 61.0) * sin(uTime * 37.0);
-    float fade = pow(1.0 - uShockAge, 1.4) * uShock.w;
+    float fade = pow(max(1.0 - uShockAge, 0.0), 1.4) * uShock.w;
     c += (vec3(0.35, 0.72, 1.0) * channel * 3.4 * flicker + vec3(0.05, 0.22, 0.42) * exp(-r * 2.5) * 2.0) * on * fade;
   }
 

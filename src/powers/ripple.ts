@@ -19,8 +19,8 @@ export class Ripples {
         transparent: true, side: DoubleSide, uniforms: { ...w.water.uniforms, uAt: { value: new Vector3() }, uAge: { value: 0 }, uReach: { value: 1 }, uWet: { value: 1 }, uLow: { value: new Float32Array(16) } },
         vertexShader: `uniform vec3 uAt; uniform float uAge; uniform float uReach; uniform float uLow[16]; uniform sampler2D uDetail; varying vec3 vW; varying vec3 vN; varying vec3 vF;
           vec3 wall(float u, float v) {
-            float a = u * 6.28318, n = textureLod(uDetail, vec2(u * 2.0, uAge * 0.15), 0.0).a, run = 1.0 - pow(1.0 - uAge, 2.6), r = 0.5 + uReach * run * (0.93 + 0.14 * n);
-            float h = 2.1 * sin(3.1416 * pow(uAge, 0.6)) * (0.55 + 0.9 * n), curl = smoothstep(0.15, 0.8, uAge), th = v * mix(1.2, 3.0, curl), b = h * 0.45;
+            float a = u * 6.28318, n = textureLod(uDetail, vec2(u * 2.0, uAge * 0.15), 0.0).a, run = 1.0 - pow(max(1.0 - uAge, 0.0), 2.6), r = 0.5 + uReach * run * (0.93 + 0.14 * n);
+            float h = 2.1 * sin(3.1416 * pow(max(uAge, 0.0), 0.6)) * (0.55 + 0.9 * n), curl = smoothstep(0.15, 0.8, uAge), th = v * mix(1.2, 3.0, curl), b = h * 0.45;
             vec2 q = v < 0.4 ? vec2(-(0.4 - v) * 2.0 * (0.4 + run), h * smoothstep(0.0, 0.4, v)) : vec2(sin((th - 0.4) * 1.1) * b * 1.2, h - b + cos((th - 0.4) * 1.1) * b);
             float k = u * 16.0; int i = int(mod(floor(k), 16.0)), j = int(mod(floor(k) + 1.0, 16.0));
             return vec3(uAt.x + cos(a) * (r + q.x), mix(uLow[i], uLow[j], fract(k)) + q.y, uAt.z + sin(a) * (r + q.x));

@@ -22,7 +22,7 @@ export class Wings {
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `varying vec2 vUv; uniform vec3 uTint; uniform float uOpen; uniform float uTime; uniform sampler2D uNoise;
         void main() {
-          float u = vUv.x, v = vUv.y, ribs = pow(0.5 + 0.5 * cos(u * 25.13), 14.0) * (1.0 - v * 0.5), lead = smoothstep(0.1, 0.0, v), hem = smoothstep(0.86, 1.0, v);
+          float u = vUv.x, v = vUv.y, ribs = pow(max(0.5 + 0.5 * cos(u * 25.13), 0.0), 14.0) * (1.0 - v * 0.5), lead = smoothstep(0.1, 0.0, v), hem = smoothstep(0.86, 1.0, v);
           float n = texture2D(uNoise, vec2(u * 0.5, v * 0.3 - uTime * 0.25)).a, a = 0.3 + 0.3 * smoothstep(0.42, 0.66, n) + 0.55 * ribs + 0.75 * lead + 0.5 * hem;
           gl_FragColor = vec4(mix(uTint, vec3(1.0), clamp(0.2 + 0.5 * ribs + lead * 0.7 + hem * 0.4, 0.0, 1.0)), a * uOpen * smoothstep(1.0, 0.94, u * v));
         }`,

@@ -39,7 +39,7 @@ export class Singularity {
           // Inner lanes overtake the outer ones.
           vec2 flow = vP / r, lane = vec2(a / 6.28318 + uTime * 0.16 + 0.9 / r, r * 0.20 - uTime * 0.05);
           float n = texture2D(uNoise, lane * vec2(2.0, 1.6)).a * 0.6 + texture2D(uNoise, lane * vec2(5.0, 4.0) + 0.3).a * 0.4;
-          float glow = smoothstep(0.36, 0.68, n) + 0.55 * pow(1.0 - k, 4.0), beam = 1.0 + 0.45 * flow.x;
+          float glow = smoothstep(0.36, 0.68, n) + 0.55 * pow(max(1.0 - k, 0.0), 4.0), beam = 1.0 + 0.45 * flow.x;
           gl_FragColor = vec4(tint(glow * (1.15 - k * 0.75)) * beam, clamp(glow * 1.25, 0.0, 1.0) * smoothstep(1.0, 0.45, k) * uPower);${tail}`,
     }));
     // Light from behind, bent round the edge. Always faces the camera.
@@ -49,7 +49,7 @@ export class Singularity {
       fragmentShader: `varying vec2 vP; uniform sampler2D uNoise; uniform float uTime; uniform float uPower; uniform float uHot; ${tint}
         void main() {
           float r = length(vP), a = atan(vP.y, vP.x) / 6.28318, n = texture2D(uNoise, vec2(a * 2.0 + uTime * 0.07, r * 0.12 + uTime * 0.1)).a;
-          float ring = exp(-pow((r - 1.13) * 9.0, 2.0)) * 1.4 + exp(-pow((r - 1.42) * 5.0, 2.0)) * 0.55 * n, veil = exp(-max(0.0, r - 1.0) * 1.35) * (0.28 + 0.5 * n) * smoothstep(3.5, 2.2, r);
+          float ring = exp(-pow(abs((r - 1.13) * 9.0), 2.0)) * 1.4 + exp(-pow(abs((r - 1.42) * 5.0), 2.0)) * 0.55 * n, veil = exp(-max(0.0, r - 1.0) * 1.35) * (0.28 + 0.5 * n) * smoothstep(3.5, 2.2, r);
           gl_FragColor = vec4(tint(ring + veil), clamp(ring + veil, 0.0, 1.0) * uPower * smoothstep(0.9, 1.05, r));${tail}`,
     }));
     this.disc.renderOrder = 6; this.halo.renderOrder = 5; this.disc.rotation.set(0.32, 0, 0.2);

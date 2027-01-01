@@ -18,7 +18,7 @@ export function waterRopes(parent: Group, w: ElementWorld, axis: string, height:
       vec3 rope(float s, float k) {
         float tall = (0.45 + 0.5 * fract(k * 0.618 + 0.2)) * uLoad, h = s * tall;
         float a = k * 0.8976 + h * (9.0 + mod(k, 3.0)) - uTime * (6.2 - mod(k, 2.0) * 0.9);
-        float r = 0.55 + 2.3 * exp(-h * 13.0) + pow(h, 1.5) * 3.6 + 0.16 * sin(h * 23.0 - uTime * 5.0 + k * 2.0);
+        float r = 0.55 + 2.3 * exp(-h * 13.0) + pow(max(h, 0.0), 1.5) * 3.6 + 0.16 * sin(h * 23.0 - uTime * 5.0 + k * 2.0);
         vec2 c = axis(h, uTime);
         return vec3(cos(a) * r + c.x, h * ${height.toFixed(1)} - 2.2 * exp(-h * 16.0), -sin(a) * r + c.y);
       }
@@ -38,7 +38,7 @@ export function waterRopes(parent: Group, w: ElementWorld, axis: string, height:
         vec3 V = normalize(cameraPosition - vW), N = normalize(vN); if (dot(N, V) < 0.0) N = -N;
         vec2 flow = vec2(vS.y * 4.0, vS.x * 16.0 - uTime * 7.0);
         float t = texture2D(uDetail, flow * vec2(0.12, 0.05)).b;
-        vec3 c = waterWall(N, V, flow, 0.35, smoothstep(0.5, 0.95, t + vS.x * 0.35 + pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.4) * 0.8);
+        vec3 c = waterWall(N, V, flow, 0.35, smoothstep(0.5, 0.95, t + vS.x * 0.35 + pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 3.0) * 0.4) * 0.8);
         c = mix(c, vec3(0.80, 0.94, 1.0), uCold * 0.7);
         gl_FragColor = vec4(c, 0.9 * smoothstep(1.0, 0.7, vS.x + (t - 0.4) * 0.3) * smoothstep(0.03, 0.25, uLoad));
         #include <tonemapping_fragment>

@@ -38,7 +38,7 @@ vec3 skyColor(vec3 d) {
   c = mix(c, top, smoothstep(0.12, 0.75, h));
   float s = max(dot(d, uSunDir), 0.0);
   vec3 halo = mix(vec3(1.0, 0.62, 0.30), vec3(1.25, 0.42, 0.14), uDusk) * (1.0 - smoothstep(0.35, 0.55, uNight)) + vec3(0.10, 0.17, 0.30) * smoothstep(0.55, 0.9, uNight);
-  c += halo * (pow(s, 6.0) * 0.22 + pow(s, 48.0) * 0.45) * (1.0 - uStorm * 0.8);
+  c += halo * (pow(max(s, 0.0), 6.0) * 0.22 + pow(max(s, 0.0), 48.0) * 0.45) * (1.0 - uStorm * 0.8);
   return c + vec3(0.55, 0.7, 0.9) * uFlash * (0.25 + 0.4 * h);
 }`;
 /** The same horizon for the fog, as [day, dusk, night, storm, stormy night]. */
@@ -84,7 +84,7 @@ export class Sky {
                 float r = length(g - id - 0.25 - h * 0.5), on = step(i == 0 ? 0.90 : 0.86, h.x);
                 stars += on * smoothstep(0.17, 0.0, r) * (i == 0 ? 2.4 : 1.0) * (0.65 + 0.35 * sin(uTime * (2.0 + h.y * 4.0) + h.z * 40.0)) * mix(vec3(0.7, 0.82, 1.0), vec3(1.0, 0.86, 0.7), h.y);
               }
-              float band = exp(-pow(dot(q, normalize(vec3(0.5, 0.45, -0.74))) * 3.4, 2.0)), cloud = texture2D(uNoise, q.xy * 0.55 + q.z * 0.2).a * 0.65 + texture2D(uNoise, q.zy * 1.5).a * 0.35;
+              float band = exp(-pow(abs(dot(q, normalize(vec3(0.5, 0.45, -0.74))) * 3.4), 2.0)), cloud = texture2D(uNoise, q.xy * 0.55 + q.z * 0.2).a * 0.65 + texture2D(uNoise, q.zy * 1.5).a * 0.35;
               c += (stars * (1.0 + band) + vec3(0.10, 0.11, 0.24) * band * smoothstep(0.36, 0.72, cloud)) * dark * smoothstep(0.0, 0.16, d.y) * (1.0 - face);
               // Northern lights: curtains that hang and drift
               if (d.y > 0.06) {

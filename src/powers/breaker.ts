@@ -17,7 +17,7 @@ export const BODY = `
   vec3 waterWall(vec3 N, vec3 V, vec2 flow, float thin, float foam) {
     vec2 d = texture2D(uDetail, flow * vec2(0.16, 0.10)).rg - 0.5;
     N = normalize(N + vec3(d.x, d.y * 0.5, d.y) * 0.9);
-    float f = 0.03 + 0.85 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
+    float f = 0.03 + 0.85 * pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 4.0);
     vec3 R = reflect(-V, N); R.y = abs(R.y);
     float through = pow(max(dot(V, -normalize(vec3(uSunDir.x, 0.1, uSunDir.z))), 0.0), 2.0);
     vec3 c = mix(vec3(0.01, 0.17, 0.27), vec3(0.05, 0.60, 0.60), thin) * (1.0 - uStorm * 0.4) * mix(vec3(1.0), vec3(0.34, 0.44, 0.62), uNight);
@@ -128,7 +128,7 @@ export class Breakers {
           vec3 c = drop(max(t, 0.0), k), tan = normalize(drop(max(t, 0.0) + 0.02, k) - c + 1e-5);
           vec3 x = normalize(cross(tan, vec3(0.0, 1.0, 0.13))), y = cross(x, tan);
           float an = position.y * 6.2832, bulge = 1.0 + 0.35 * sin(s * 21.0 - uTime * 13.0 + k * 2.0);
-          float r = 0.135 * bulge * pow(max(0.0, sin(3.1416 * pow(s, 0.7))), 0.6) * step(0.0, t) * smoothstep(0.0, 0.25, uAge);
+          float r = 0.135 * bulge * pow(max(0.0, sin(3.1416 * pow(max(s, 0.0), 0.7))), 0.6) * step(0.0, t) * smoothstep(0.0, 0.25, uAge);
           vN = x * cos(an) + y * sin(an); vW = c + vN * r; vS = vec2(s, position.y + k);
           gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
         }`,
@@ -137,7 +137,7 @@ export class Breakers {
           vec3 V = normalize(cameraPosition - vW), N = normalize(vN); if (dot(N, V) < 0.0) N = -N;
           vec2 flow = vec2(vS.y * 4.0, vS.x * 8.0 - uTime * 6.0);
           float t = texture2D(uDetail, flow * vec2(0.12, 0.05)).b;
-          vec3 c = waterWall(N, V, flow, 0.85, smoothstep(0.55, 0.95, t + pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.5) * 0.85);
+          vec3 c = waterWall(N, V, flow, 0.85, smoothstep(0.55, 0.95, t + pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 3.0) * 0.5) * 0.85);
           gl_FragColor = vec4(c + vec3(0.02, 0.16, 0.17), 0.86 * (1.0 - smoothstep(${(GATHER + 0.75).toFixed(2)}, ${(GATHER + 1.15).toFixed(2)}, uAge)));
           #include <tonemapping_fragment>
           #include <colorspace_fragment>

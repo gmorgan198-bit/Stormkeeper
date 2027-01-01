@@ -50,7 +50,7 @@ export class Flow {
         vec2 flow = vec2(vF.y * 3.0, vF.z * 0.9);
         // Long threads of white water, more of them the further it has flown.
         float n = texture2D(uDetail, vec2(vF.y * 1.0 + vF.z * 0.006, vF.z * 0.022)).a * 0.6 + texture2D(uDetail, vec2(vF.y * 3.0 - vF.z * 0.01, vF.z * 0.05 + 0.4)).a * 0.4;
-        float s = texture2D(uDetail, vec2(vF.y * 1.0, vF.z * 0.045)).a, rim = pow(1.0 - abs(dot(N, V)), 2.0);
+        float s = texture2D(uDetail, vec2(vF.y * 1.0, vF.z * 0.045)).a, rim = pow(max(1.0 - abs(dot(N, V)), 0.0), 2.0);
         vec3 c = waterWall(N, V, flow, 0.8, clamp(smoothstep(0.43, 0.56, n + rim * 0.08 + vF.x * 0.10), 0.0, 1.0) * 0.9);
         // Whole at the hand, torn apart by the time it arrives.
         float a = smoothstep(1.0, 0.85, vF.x) * smoothstep(0.30 + 0.28 * vF.x * vF.x, 0.52, s + 0.28 - rim * 0.1 * vF.x);

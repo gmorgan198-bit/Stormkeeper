@@ -139,7 +139,7 @@ export function buildCreature() {
       .replace('#include <emissivemap_fragment>', `
         // Inlays shine by themselves; a cool rim lifts dark armour off dark water.
         totalEmissiveRadiance += vColor.rgb * vGlow * uGlow;
-        float rim = pow(1.0 - max(dot(normal, normalize(vViewPosition)), 0.0), 3.0);
+        float rim = pow(max(1.0 - max(dot(normal, normalize(vViewPosition)), 0.0), 0.0), 3.0);
         totalEmissiveRadiance += vec3(0.16, 0.36, 0.52) * rim;`);
   };
   const g = geometry();
