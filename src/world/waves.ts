@@ -2,6 +2,7 @@ import { Vector4 } from 'three';
 import { clamp, lerp, rng, smoothstep } from '../core/math';
 import { ISLES } from './layout';
 import type { Sea, SeaSample } from './sea';
+import { Swell } from './swell';
 
 export const WAVES = 8;
 export const SURGES = 4;
@@ -145,6 +146,8 @@ export class WaveField implements Sea {
   surges: Surge[] = [];
   ices: IcePatch[] = [];
   gpu = blank();
+  /** Where powers have taken hold of the water itself. */
+  readonly swell = new Swell();
   /** Where whirlwinds pull the sea up: x, z, radius, height. */
   spouts = vec4s(SPOUTS);
   private sim = blank();
@@ -171,9 +174,10 @@ export class WaveField implements Sea {
     this.surges = this.surges.filter((s) => now - s.born < s.life);
     this.ices = this.ices.filter((s) => now - s.born < s.life);
     this.fill(this.sim, now);
+    if (dt > 0) this.swell.step(dt);
   }
   /** Writes the uniforms for the moment being drawn. */
-  present(time: number) { this.fill(this.gpu, time); }
+  present(time: number) { this.fill(this.gpu, time); this.swell.present(); }
 
   addSurge(s: Omit<Surge, 'born'>) {
     if (this.surges.length >= SURGES) this.surges.splice(this.surges.findIndex((o) => o.amp < 5) >>> 0, 1);
@@ -237,6 +241,11 @@ export class WaveField implements Sea {
     // Small surges carry things proportionally further than giant ones.
     const g = 1.1 + 2.6 / (1 + Math.hypot(o[6]!, o[7]!) * 0.3);
     r.pushX = o[6]! * g; r.pushZ = o[7]! * g;
+    if (this.swell.active) {
+      // What has been piled up runs off downhill, and takes things with it.
+      const s = this.swell, e = 0.8, sx = (s.at(x + e, z) - s.at(x - e, z)) / (2 * e), sz = (s.at(x, z + e) - s.at(x, z - e)) / (2 * e);
+      r.y += s.at(x, z); r.nx = clamp(r.nx - sx, -2, 2); r.nz = clamp(r.nz - sz, -2, 2); r.pushX -= clamp(sx * 3.5, -7, 7); r.pushZ -= clamp(sz * 3.5, -7, 7);
+    }
     return r;
   }
 }

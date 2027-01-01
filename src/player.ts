@@ -163,7 +163,7 @@ export class Player {
       } else {
         // Neutral depth leaves the shoulders above the surface.
         const depth = seaY - (p.y + 0.35);
-        v.y += ((depth * 26 + (seaRise - v.y) * 7) + 0) * dt;
+        v.y += (Math.min(depth, 1.8) * 26 + (seaRise - v.y) * 7) * dt;
         this.motion = 'swim';
       }
     } else {
@@ -214,6 +214,9 @@ export class Player {
     if (Math.abs(c.z) < Math.abs(move.z) * 0.3) v.z *= 0.8;
 
     const ground = terrainHeight(p.x, p.z);
+    // Ground that rises takes along whoever stands on it.
+    const sunk = ground + FOOT - p.y;
+    if (sunk > 0.1 && sunk < 2.9) { p.y += Math.min(sunk, 14 * dt); if (v.y < 0) v.y = 0; }
     if (p.y < ground - 2 || !Number.isFinite(p.y)) { p.y = ground + 3; v.set(0, 0, 0); }
     this.body.setNextKinematicTranslation(p);
     if (this.aim !== null) this.facing += angleDelta(this.facing, this.aim) * damp(16, dt);

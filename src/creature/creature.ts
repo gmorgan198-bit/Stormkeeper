@@ -22,7 +22,7 @@ const FOLLOW = (b: BoneName): [rate: number, damping: number] => {
 const ARM = FOLLOW('armL');
 
 /** Poses for the big powers, then the quick ones; seconds each takes. */
-const CAST_TIME: Record<PowerId, number> = { surge: 1.9, gale: 1.4, frost: 1.9, bolt: 2.3, ember: 1.6, star: 1.35 }, QUICK_TIME: Record<PowerId, number> = { surge: 0.62, gale: 0.6, frost: 0.66, bolt: 0.6, ember: 0.66, star: 0.62 };
+const CAST_TIME: Record<PowerId, number> = { surge: 1.9, gale: 1.4, frost: 1.9, bolt: 2.3, ember: 1.6, star: 1.35, stone: 1.9 }, QUICK_TIME: Record<PowerId, number> = { surge: 0.62, gale: 0.6, frost: 0.66, bolt: 0.6, ember: 0.66, star: 0.62, stone: 0.68 };
 /** Seconds a tumble takes: on land, in the air, and through water. */
 const TUMBLE = 0.46, BARREL = 0.55;
 const FIDGETS = ['look', 'stretch', 'shake', 'bounce'] as const;
@@ -33,6 +33,8 @@ export interface CreatureInput {
   slopeX: number; slopeZ: number;
   /** The element being held, and how far up or down it points. */
   stream: PowerId | null; pitch: number;
+  /** The element with which it has hold of the world. */
+  shape: PowerId | null;
   /** Something that holds its attention. */
   watch: Vector3 | null;
 }
@@ -68,6 +70,9 @@ export class Creature {
   private cast: { id: PowerId; quick: boolean; age: number } | null = null;
   private held = 0;
   private heldId: PowerId = 'surge';
+  private grasp = 0;
+  private graspFor = 0;
+  private graspId: PowerId = 'surge';
   /** One full turn of the whole body: how far through, how long, and about which of its own axes. */
   private flip = 1;
   private flipTime = 0.56;
@@ -146,7 +151,7 @@ export class Creature {
     this.push.x = lerp(this.push.x, ax * c - az * s, k); this.push.z = lerp(this.push.z, ax * s + az * c, k);
 
     const p = this.pose, ground = o.motion === 'ground' && !this.dodging;
-    this.brace = lerp(this.brace, this.held > 0.3 || this.cast ? 1 : 0, damp(11, dt)); this.gliding = o.motion === 'glide' ? this.gliding + dt : 0;
+    this.brace = lerp(this.brace, this.held > 0.3 || this.grasp > 0.3 || this.cast ? 1 : 0, damp(11, dt)); this.gliding = o.motion === 'glide' ? this.gliding + dt : 0;
     for (const b of BONES) p[b][0] = p[b][1] = p[b][2] = 0;
     let hipY = HIP_HEIGHT, hipX = 0;
     if (this.dodging) hipY = this.tumble();
@@ -157,7 +162,7 @@ export class Creature {
     else this.air(o.velocity.y, t);
     this.tail(t, speed, o);
     this.watch(o);
-    this.stream(dt, o, t);
+    this.stream(dt, o, t); this.hold(dt, o, t);
     this.casting(dt);
 
     for (const b of BONES) if (!LEG_BONES.has(b)) for (let i = 0; i < 3; i++) this.shown[b][i] = this.springs[b][i]!.update(dt, p[b][i]!);
@@ -208,7 +213,7 @@ export class Creature {
     this.model.outline.position.copy(root.position); this.model.outline.quaternion.copy(root.quaternion); this.model.outline.scale.copy(root.scale); this.model.outline.updateMatrixWorld(true);
 
     this.hurtTime = Math.max(0, this.hurtTime - dt);
-    const casting = this.cast ? 1.6 : this.held * 1.2;
+    const casting = this.cast ? 1.6 : Math.max(this.held * 1.2, this.grasp * 1.9);
     this.model.uGlow.value = lerp(this.model.uGlow.value, 0.85 + 0.12 * Math.sin(t * 2.2) + env.uStorm.value * 0.4 + env.uNight.value * 0.45 + casting + (this.hurtTime > 0 ? 2 * Math.abs(Math.sin(t * 40)) : 0), damp(12, dt));
 
     back.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
@@ -434,7 +439,33 @@ export class Creature {
       case 'ember': set('armR', -1.62 - lean + aim + kick * 1.6, 0.18, 0.06); set('foreR', -0.1, 0, 0); set('handR', -1.1, 0, 0); set('armL', -1.28 - lean + aim + kick, -0.75, -0.25); set('foreL', -0.85, 0, 0); set('chest', 0.16, 0.24, 0); this.pose.spine[0] += 0.1 * this.held; break;
       // An archer's line: one arm along the beam, the other drawn back.
       case 'star': set('armR', -1.62 - lean + aim + kick * 0.4, 0.3, 0.05); set('foreR', -0.03, 0, 0); set('armL', -1.1 - lean, 0.5, 1.15); set('foreL', -2.0 + kick, 0, 0); set('chest', -0.04, 0.62, 0); this.pose.head[1] -= 0.4 * this.held; break;
+      // Jabs, one fist and then the other.
+      case 'stone': for (const [arm, fore, , s] of ARMS) { const j = Math.max(0, Math.sin(t * 21 + (s > 0 ? 0 : Math.PI))); set(arm, -1.25 - lean + aim - j * 0.35, 0, s * 0.1); set(fore, -1.1 + j * 1.05, 0, 0); } set('chest', 0.12, Math.sin(t * 21) * 0.2, 0); break;
       case 'bolt': set('armR', -1.66 - lean + aim + kick * 2, 0.2, 0.08); set('foreR', -0.05 + kick, 0, 0); set('armL', 0.55, 0, 0.75); set('foreL', -1.3, 0, 0); set('chest', 0.02, 0.4, 0); break;
+    }
+  }
+
+  /** Hands on the world: slow, wide and heavy, as if what they hold had weight. */
+  private hold(dt: number, o: CreatureInput, t: number) {
+    if (o.shape) { if (this.graspId !== o.shape || this.grasp < 0.05) this.graspFor = 0; this.graspId = o.shape; }
+    this.grasp = lerp(this.grasp, o.shape ? 1 : 0, damp(o.shape ? 9 : 7, dt)); this.graspFor += dt;
+    if (this.grasp < 0.01) return;
+    const set = this.setter(this.grasp), lean = this.pose.hips[0] + this.pose.spine[0] * 0.5, strain = Math.sin(t * 23) * 0.025, slow = Math.sin(t * 2.2), go = smoothstep(0.05, 0.75, this.graspFor);
+    switch (this.graspId) {
+      // Palms together, then pushed apart as the walls are.
+      case 'surge': for (const [arm, fore, hand, s] of ARMS) { set(arm, lerp(-1.55, -1.0, go) - lean + strain, 0, s * lerp(-0.1, 1.28, go)); set(fore, lerp(-0.9, -0.28, go) + strain, 0, 0); set(hand, lerp(0, -0.35, go), 0, s * 0.4 * go); } set('chest', lerp(0.3, -0.16, go), 0, 0); set('head', -0.08, 0, 0); break;
+      // Lifting from the knees, the load on both palms.
+      case 'stone': for (const [arm, fore, hand, s] of ARMS) { set(arm, lerp(-0.55, -2.15, go) - lean * 0.6 + strain, 0, s * 0.42); set(fore, lerp(-0.25, -0.75, go) + strain, 0, 0); set(hand, 0.7, 0, 0); } set('spine', lerp(0.5, -0.05, go), 0, 0); set('chest', lerp(0.35, -0.14, go), 0, 0); set('head', lerp(0.2, -0.32, go), 0, 0); this.bounce.value = Math.max(this.bounce.value, 0.2 * (1 - go)); break;
+      // Stirring the sky, one hand after the other.
+      case 'gale': for (const [arm, fore, hand, s] of ARMS) { const a = t * 6 + (s > 0 ? 0 : Math.PI); set(arm, -2.2 + Math.sin(a) * 0.42, 0, s * (0.6 + Math.cos(a) * 0.32)); set(fore, -0.5 + Math.cos(a) * 0.3, 0, 0); set(hand, -0.3, 0, 0); } set('chest', -0.1, Math.sin(t * 6) * 0.22, 0); set('head', -0.2, 0, 0); break;
+      // One palm draws the wave onward, the other trails behind like a skater's.
+      case 'frost': set('armR', -1.55 - lean + slow * 0.12, 0.3, 0.1); set('foreR', -0.12, 0, 0); set('handR', -0.9, 0, 0); set('armL', 0.5, 0, 0.95 + slow * 0.08); set('foreL', -0.35, 0, 0); set('handL', -0.5, 0, 0); set('chest', 0.12, 0.36, 0); break;
+      // One arm to the cloud, one to where it falls.
+      case 'bolt': set('armR', -2.95 + strain * 2, 0, -0.06); set('foreR', -0.08 + strain * 2, 0, 0); set('armL', -1.5 - lean + strain * 2, -0.1, 0.05); set('foreL', -0.08, 0, 0); set('chest', -0.12, -0.3, 0); set('head', -0.1, 0, 0); break;
+      // Pressing down on something that pushes back.
+      case 'ember': for (const [arm, fore, hand, s] of ARMS) { set(arm, lerp(-2.2, -1.15, go) - lean + strain * 1.6, 0, s * 0.26); set(fore, lerp(-0.8, -0.3, go) + strain * 1.5, 0, 0); set(hand, -1.1, 0, 0); } set('spine', 0.22 * go, 0, 0); set('chest', lerp(-0.2, 0.3, go), 0, 0); set('head', -0.2, 0, 0); break;
+      // Weight leaves it too: arms drift up and open.
+      case 'star': for (const [arm, fore, hand, s] of ARMS) { set(arm, lerp(-0.9, -2.0, go) + slow * 0.12, 0, s * (0.85 + slow * 0.1)); set(fore, -0.5 - slow * 0.1, 0, 0); set(hand, 0.55, 0, 0); } set('chest', -0.2 + slow * 0.04, 0, 0); set('head', -0.3, 0, 0); break;
     }
   }
 
@@ -478,6 +509,14 @@ export class Creature {
         set('chest', lerp(0.25 * press - wind * 0.2, 0.3, go), 0, 0); set('spine', lerp(0.12, 0.28, go), 0, 0); set('head', lerp(0.15, -0.15, go), 0, 0);
         if (t - dt < 0.75 && t >= 0.75) this.bounce.kick(3.4); break;
       }
+      case 'stone': { // Both fists overhead, then down through the ground, and a slow heave back up.
+        const up = smoothstep(0.02, 0.26, t), down = smoothstep(0.28, 0.4, t), rise = smoothstep(0.6, 1.3, t);
+        if (t - dt < 0.34 && t >= 0.34) this.bounce.kick(6);
+        for (const [arm, fore, , s] of ARMS) { set(arm, lerp(lerp(-0.6, -2.95, up), lerp(-0.75, -1.9, rise), down), 0, s * lerp(0.1, 0.5, rise)); set(fore, lerp(-0.7, lerp(-0.1, -0.7, rise), down), 0, 0); }
+        set('spine', lerp(-0.2, lerp(0.75, 0, rise), down), 0, 0); set('chest', lerp(-0.25, lerp(0.5, -0.1, rise), down), 0, 0); set('head', lerp(-0.3, lerp(-0.45, -0.1, rise), down), 0, 0);
+        if (down > 0.5) this.bounce.value = Math.max(this.bounce.value, 0.34 * (1 - rise));
+        break;
+      }
       case 'bolt': { // Reach for the cloud, shaking with the charge, then bring the arm down with the stroke.
         const down = smoothstep(1.3, 1.42, t), shake = Math.sin(t * 70) * 0.04 * smoothstep(0.2, 1.2, t) * (1 - down);
         set('armR', lerp(-2.95, -1.5, down) + shake, 0, -0.08 + shake); set('foreR', -0.06, 0, 0); set('armL', 0.5, 0, 0.55); set('foreL', -1.2, 0, 0);
@@ -498,6 +537,7 @@ export class Creature {
         for (const [arm, fore, , s] of ARMS) { set(arm, lerp(-1.3, -0.25, snap), 0, s * lerp(-0.35, 1.45, snap)); set(fore, lerp(-1.9, -0.12, snap), 0, 0); } set('chest', lerp(0.4, -0.22, snap), 0, 0); set('head', lerp(0.35, -0.2, snap), 0, 0); break;
       }
       case 'star': set('armR', lerp(-3.0, -1.45, smoothstep(0.42, 0.56, a)), lerp(-0.3, 0.2, snap), -0.05 + Math.sin(a * 16) * 0.18 * (1 - smoothstep(0.4, 0.5, a))); set('foreR', lerp(-0.5, -0.04, snap), 0, 0); set('armL', -0.2, 0, 0.85); set('foreL', -0.9, 0, 0); set('chest', lerp(-0.24, 0.16, smoothstep(0.42, 0.56, a)), lerp(-0.3, 0.3, snap), 0); set('head', lerp(-0.4, -0.05, smoothstep(0.4, 0.55, a)), 0, 0); break;
+      case 'stone': for (const [arm, fore, hand, s] of ARMS) { set(arm, lerp(0.2, -2.35, snap), 0, s * lerp(0.25, 0.6, snap)); set(fore, lerp(-0.3, -0.7, snap), 0, 0); set(hand, 0.6 * snap, 0, 0); } set('spine', lerp(0.55, -0.1, snap), 0, 0); set('chest', lerp(0.35, -0.2, snap), 0, 0); break;
       case 'bolt': set('armR', lerp(-2.9, -1.3, snap), 0, -0.1); set('foreR', -0.05, 0, 0); set('armL', 0.7, 0, 0.7); set('foreL', -1.1, 0, 0); set('chest', lerp(-0.25, 0.28, snap), lerp(-0.5, 0.3, snap), 0); break;
     }
   }

@@ -2,7 +2,7 @@ import type { Vector3 } from 'three';
 import type { Game } from '../game';
 import { clamp, damp, lerp } from './math';
 
-export type Sound = 'surge' | 'gale' | 'frost' | 'bolt' | 'jump' | 'land' | 'splash' | 'stone' | 'pop' | 'bump' | 'lit' | 'horn' | 'crash' | 'win' | 'lose' | 'thunder' | 'strike' | 'restrike' | 'creak' | 'icebreak' | 'steam' | 'ignite' | 'mix' | 'zap' | 'splashring' | 'updraft' | 'crystal' | 'hitfoe' | 'hurt' | 'orb' | 'slam' | 'shard' | 'chest' | 'found' | 'boing' | 'select' | 'roar' | 'ember' | 'star' | 'flare' | 'starfall' | 'boom' | 'dodge' | 'slip' | 'stagger' | 'step';
+export type Sound = 'surge' | 'gale' | 'frost' | 'bolt' | 'jump' | 'land' | 'splash' | 'stone' | 'pop' | 'bump' | 'lit' | 'horn' | 'crash' | 'win' | 'lose' | 'thunder' | 'strike' | 'restrike' | 'creak' | 'icebreak' | 'steam' | 'ignite' | 'mix' | 'zap' | 'splashring' | 'updraft' | 'crystal' | 'hitfoe' | 'hurt' | 'orb' | 'slam' | 'shard' | 'chest' | 'found' | 'boing' | 'select' | 'roar' | 'ember' | 'star' | 'flare' | 'starfall' | 'boom' | 'dodge' | 'slip' | 'stagger' | 'step' | 'rumble' | 'rip' | 'clap' | 'erupt' | 'fling' | 'freeze' | 'press' | 'quake';
 export type Held = 'surge' | 'gale' | 'frost' | 'bolt' | 'ember' | 'star' | null;
 
 /** Every sound is synthesised: filtered noise for the elements, a few oscillators for the rest. */
@@ -87,6 +87,14 @@ export class Audio {
       case 'dodge': this.hiss(0, 0.28, 500, 2100, 0.34, 'bandpass', 1.1, 0.04); this.hiss(0.1, 0.25, 1600, 400, 0.16, 'bandpass', 1, 0.05); break;
       case 'slip': this.tone(0, 0.9, 1174, 1188, 0.14, 'sine', 0.004); this.tone(0.06, 1, 1760, 1775, 0.1, 'sine', 0.004); this.hiss(0, 0.7, 3000, 300, 0.25, 'bandpass', 2, 0.01); break;
       case 'stagger': this.tone(0, 0.7, 220, 55, 0.5 * k, 'triangle', 0.004); this.tone(0.02, 0.9, 660, 640, 0.16 * k, 'triangle', 0.004); this.hiss(0, 0.5, 1200, 200, 0.5 * k, 'lowpass', 0.8, 0.005); break;
+      case 'rumble': this.hiss(0, 2.2, 70, 210, 0.9, 'lowpass', 1.4, 0.5); this.tone(0, 2, 34, 52, 0.5, 'sine', 0.5); break;
+      case 'rip': this.hiss(0, 1, 420, 90, 1, 'lowpass', 1.3, 0.01); this.tone(0, 0.7, 78, 30, 0.7, 'triangle', 0.005); for (let i = 0; i < 7; i++) this.hiss(0.04 + Math.random() * 0.6, 0.12, 900 + Math.random() * 900, 240, 0.4, 'bandpass', 1.2, 0.003); break;
+      case 'quake': this.hiss(0, 0.5, 200, 600, 0.3, 'bandpass', 1, 0.3); this.tone(0.4, 1.3, 72, 24, 0.9, 'triangle', 0.005); this.hiss(0.4, 1.9, 900, 70, 1, 'lowpass', 0.8, 0.02); for (let i = 0; i < 12; i++) this.hiss(0.45 + i * 0.07, 0.16, 1200 + Math.random() * 600, 260, 0.34, 'bandpass', 1.1, 0.003); break;
+      case 'clap': this.tone(0, 1.4, 88, 24, 1 * k, 'sine', 0.004); this.hiss(0, 3.2, 2600, 130, 1 * k, 'lowpass', 0.6, 0.01); this.hiss(0.35, 2.6, 4200, 1100, 0.3 * k, 'highpass', 0.6, 0.3); break;
+      case 'erupt': this.tone(0, 1.2, 96, 25, 0.9 * k, 'triangle', 0.004); this.hiss(0, 2, 1300, 80, 1 * k, 'lowpass', 0.8, 0.008); for (let i = 0; i < 8; i++) this.hiss(0.3 + Math.random() * 1, 0.1, 1500, 400, 0.22 * k, 'bandpass', 1.4, 0.003); break;
+      case 'fling': this.hiss(0, 0.6, 260, 2100, 0.6, 'bandpass', 1.1, 0.06); this.tone(0, 0.35, 90, 190, 0.25); break;
+      case 'freeze': this.hiss(0, 1.3, 3600, 7400, 0.2, 'highpass', 0.8, 0.2); for (let i = 0; i < 12; i++) { const f = 1500 + Math.random() * 3000; this.tone(Math.random() * 1.1, 0.16, f, f * 0.9, 0.06, 'triangle', 0.002); } this.tone(0, 0.6, 300, 120, 0.14, 'triangle', 0.01); break;
+      case 'press': [110, 165, 247].forEach((f, i) => this.tone(0, 1.4, f, f * 1.5, 0.12 - i * 0.02, 'sine', 0.4)); this.tone(0, 1.5, 38, 60, 0.4, 'sine', 0.5); break;
       case 'step': this.hiss(0, 0.07, 900 + Math.random() * 400, 260, 0.05, 'lowpass', 0.7, 0.004); break;
       case 'strike':
         this.hiss(0, 0.14, 8000, 1800, 1, 'highpass', 0.5, 0.002); this.tone(0, 0.6, 130, 34, 0.6, 'triangle', 0.003);
@@ -141,8 +149,8 @@ export class Audio {
     ease(wind.gain.gain, 0.04 + 0.2 * s + 0.14 * rush + (p.motion === 'glide' ? 0.12 : 0));
     ease(wind.filter.frequency, 450 + 450 * s + 500 * rush);
     // The element being held has a voice of its own for as long as it lasts.
-    const h = g.powers.streaming, flutter = Math.random();
-    held.gain.gain.value = lerp(held.gain.gain.value, h ? { surge: 0.42, gale: 0.5, frost: 0.3, bolt: 0.34 * (0.4 + flutter), ember: 0.5 * (0.7 + 0.3 * flutter), star: 0.2 }[h] : 0, damp(h ? 16 : 9, dt));
-    if (h) { ease(held.filter.frequency, { surge: 1100, gale: 620, frost: 4200, bolt: 2200 + 3000 * flutter, ember: 520 + 260 * flutter, star: 1500 + 500 * Math.sin(g.physics.time * 9) }[h]); ease(held.filter.Q, { surge: 0.5, gale: 1.6, frost: 0.7, bolt: 2.5, ember: 0.5, star: 9 }[h]); }
+    const h = g.powers.streaming ?? g.powers.shaping.active, flutter = Math.random();
+    held.gain.gain.value = lerp(held.gain.gain.value, h ? { surge: 0.42, gale: 0.5, frost: 0.3, bolt: 0.34 * (0.4 + flutter), ember: 0.5 * (0.7 + 0.3 * flutter), star: 0.2, stone: 0.6 * (0.5 + 0.5 * flutter) }[h] : 0, damp(h ? 16 : 9, dt));
+    if (h) { ease(held.filter.frequency, { surge: 1100, gale: 620, frost: 4200, bolt: 2200 + 3000 * flutter, ember: 520 + 260 * flutter, star: 1500 + 500 * Math.sin(g.physics.time * 9), stone: 190 + 160 * flutter }[h]); ease(held.filter.Q, { surge: 0.5, gale: 1.6, frost: 0.7, bolt: 2.5, ember: 0.5, star: 9, stone: 1.2 }[h]); }
   }
 }

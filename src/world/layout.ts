@@ -176,9 +176,14 @@ function shape(x: number, z: number): [number, number] {
 
 /** The land is worked out once on this grid. The mesh and collider use its points, so everything agrees on where the ground is. */
 export const CELL = 1.25, SPAN = 280;
-const ORIGIN = -(SPAN * CELL) / 2;
-const heights = new Float32Array((SPAN + 1) ** 2), ways = new Float32Array((SPAN + 1) ** 2);
+export const ORIGIN = -(SPAN * CELL) / 2;
+/** The land as it is now. Only earth.ts may change it. */
+export const heights = new Float32Array((SPAN + 1) ** 2);
+const ways = new Float32Array((SPAN + 1) ** 2);
 for (let j = 0, k = 0; j <= SPAN; j++) for (let i = 0; i <= SPAN; i++, k++) [heights[k], ways[k]] = shape(ORIGIN + i * CELL, ORIGIN + j * CELL) as [number, number];
+
+/** The land as it was made, and as it mends back to. */
+export const natural = heights.slice();
 
 export const gridAt = (x: number) => Math.round((x - ORIGIN) / CELL);
 export const gridX = (i: number) => ORIGIN + i * CELL;
@@ -191,6 +196,8 @@ function read(a: Float32Array, x: number, z: number, outside: number) {
 }
 /** Terrain height in metres; sea level is 0. */
 export const terrainHeight = (x: number, z: number) => read(heights, x, z, SEA_FLOOR);
+/** What the height was before anyone dug here. */
+export const naturalHeight = (x: number, z: number) => read(natural, x, z, SEA_FLOOR);
 /** 0 off the paths, 1 in the middle of one. */
 export const pathAt = (x: number, z: number) => read(ways, x, z, 0);
 

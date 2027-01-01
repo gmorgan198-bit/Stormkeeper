@@ -6,6 +6,8 @@ import { ICE_GLSL } from './iceLook';
 import { terrainHeight } from './layout';
 import { LIVING_GLSL } from './living';
 import { SKY_GLSL, env } from './sky';
+import { GROUND_GLSL } from './earth';
+import { SWELL_GLSL } from './swell';
 import { WAVE_GLSL, type WaveField } from './waves';
 
 export const SHORE_HALF = 190;
@@ -47,6 +49,7 @@ uniform vec2 uCenter;
 varying vec3 vWorld; varying vec2 vRest; varying vec3 vShape; varying float vPush;
 ${WAVE_GLSL}
 ${LIVING_GLSL}
+${SWELL_GLSL}
 void main() {
   vec2 rest = position.xz + uCenter;
   vec3 disp; vec2 slope; float pinch; vec2 push;
@@ -54,6 +57,7 @@ void main() {
   vWorld = vec3(rest.x, 0.0, rest.y) + disp;
   // Ice floats a little proud of the water.
   vWorld.y += iceRise(livingAt(vWorld.xz).r);
+  vWorld.y += swellAt(vWorld.xz).r;
   vRest = rest; vShape = vec3(slope, pinch); vPush = length(push);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
@@ -66,6 +70,8 @@ uniform sampler2D uFerns; uniform vec4 uStander;
 ${SKY_GLSL}
 ${ICE_GLSL}
 ${LIVING_GLSL}
+${GROUND_GLSL}
+${SWELL_GLSL}
 // How far p is from the edge between its floe and the next. Floes bob apart as they melt.
 float floeEdge(vec2 p, float loose) {
   vec2 c = floor(p); float near = 9.0, next = 9.0;
@@ -81,7 +87,7 @@ void main() {
   vec3 toEye = cameraPosition - vWorld;
   float dist = length(toEye);
   vec3 V = toEye / dist;
-  float bed = texture2D(uShore, vWorld.xz / ${(SHORE_HALF * 2).toFixed(1)} + 0.5).r;
+  float bed = texture2D(uShore, vWorld.xz / ${(SHORE_HALF * 2).toFixed(1)} + 0.5).r + groundAt(vWorld.xz).r;
   float depth = max(vWorld.y - bed, 0.0);
 
   // Ripples ride on the rest position, so they travel with the surface.
@@ -90,7 +96,14 @@ void main() {
   vec2 d3 = texture2D(uDetail, vRest * 0.23 + uTime * vec2(-0.03, 0.041)).rg - 0.5;
   float near = 1.0 / (1.0 + dist * 0.018);
   vec2 ripple = (d1 * 0.62 + d2 * 0.75 + d3 * 0.34 * near) * mix(0.55, 0.8, uStorm) * mix(0.35, 1.0, near) * smoothstep(0.0, 0.7, depth);
-  vec3 N = normalize(vec3(-vShape.x - ripple.x, max(0.3, 1.0 - vShape.z), -vShape.y - ripple.y));
+  // Where powers hold the sea: its slope, how wall-like it stands, and how churned it is.
+  vec2 lean = vec2(0.0); float churn = 0.0, wall = 0.0;
+  if (uSwellBox.w > 0.0) {
+    const float e = 0.8;
+    lean = vec2(swellAt(vWorld.xz + vec2(e, 0.0)).r - swellAt(vWorld.xz - vec2(e, 0.0)).r, swellAt(vWorld.xz + vec2(0.0, e)).r - swellAt(vWorld.xz - vec2(0.0, e)).r) / (2.0 * e);
+    churn = swellAt(vWorld.xz).g; wall = smoothstep(0.7, 2.2, length(lean));
+  }
+  vec3 N = normalize(vec3(-vShape.x - lean.x - ripple.x * (1.0 + wall * 2.0), max(0.3, 1.0 - vShape.z), -vShape.y - lean.y - ripple.y * (1.0 + wall * 2.0)));
 
   float NV = max(dot(N, V), 0.02);
   float fresnel = 0.02 + 0.9 * pow(max(1.0 - NV, 0.0), 5.0);
@@ -104,10 +117,25 @@ void main() {
   float through = pow(max(dot(V, -normalize(vec3(uSunDir.x, 0.12, uSunDir.z))), 0.0), 3.0);
   float lift = max(vWorld.y, 0.0);
   float thin = smoothstep(0.02, 0.6, length(vShape.xy)) * (1.0 - exp(-lift * 0.45));
+  // A standing wall of sea: lit from above, darker below, with threads of water running down it and shadows swimming past.
+  float threads = 0.0;
+  if (wall > 0.0) {
+    vec2 run = normalize(vec2(-lean.y, lean.x) + 1e-4); float along = dot(vWorld.xz, run), down = vWorld.y;
+    float a = texture2D(uDetail, vec2(along * 0.16, down * 0.035 + uTime * 0.16)).a, b = texture2D(uDetail, vec2(along * 0.42 + 0.3, down * 0.06 + uTime * 0.27)).a;
+    threads = smoothstep(0.50, 0.72, a * 0.6 + b * 0.4);
+    float sun = exp(min(down, 0.0) * 0.24), ray = 0.75 + 0.5 * texture2D(uDetail, vec2(along * 0.05 + uTime * 0.01, down * 0.008)).a;
+    vec3 deep = mix(vec3(0.006, 0.13, 0.20), vec3(0.05, 0.52, 0.55), sun * ray) * mix(1.0, 0.6, uStorm);
+    // Fish: a slim body and a beating tail, one to a patch, each on its own way.
+    vec2 cell = vec2(along * 0.16 + uTime * 0.11, down * 0.42), id = floor(cell); float luck = fract(sin(dot(id, vec2(41.3, 289.1))) * 4375.5);
+    vec2 f = (fract(cell) - 0.5 - vec2(0.0, (luck - 0.5) * 0.5)) * vec2(6.2, 2.4); f.y += sin(f.x * 3.0 + uTime * 9.0 + luck * 6.0) * 0.05 * smoothstep(0.3, -0.7, f.x);
+    float fish = max(smoothstep(0.03, -0.03, length(vec2(f.x, f.y * 3.2)) - 0.42), smoothstep(0.03, -0.03, abs(f.y) - (-f.x - 0.34) * 0.6) * step(f.x, -0.34) * step(-0.68, f.x)) * step(0.52, luck) * smoothstep(-0.6, -1.6, down);
+    deep = mix(deep, deep * 0.30 + vec3(0.0, 0.02, 0.03), fish * 0.85);
+    body = mix(body, deep + vec3(0.10, 0.22, 0.22) * threads * 0.55, wall);
+  }
   body += vec3(0.02, 0.42, 0.38) * thin * (0.35 + 1.5 * through) * mix(1.0, 0.65, uStorm);
   body += vec3(0.015, 0.10, 0.11) * max(dot(N, uSunDir), 0.0);
   body *= mix(vec3(1.0), vec3(0.20, 0.27, 0.42), uNight);
-  vec3 c = mix(body, sky, fresnel);
+  vec3 c = mix(body, sky, fresnel * (1.0 - 0.72 * wall));
 
   vec3 H = normalize(V + uSunDir);
   float NH = max(dot(N, H), 0.0);
@@ -121,7 +149,7 @@ void main() {
   float surge = smoothstep(0.35, 2.4, vPush) * (0.35 + 0.65 * smoothstep(0.05, 0.4, vShape.z));
   float wash = sin(depth * 5.0 + uTime * 1.3 + lace.y * 6.0) * 0.5 + 0.5;
   float shore = exp(-depth * 1.5) * (0.35 + 0.65 * wash) + exp(-depth * 7.0);
-  float cover = clamp(crest * 0.95 + surge * 0.9 + shore, 0.0, 1.25);
+  float cover = clamp(crest * 0.95 + surge * 0.9 + shore * (1.0 - 0.5 * wall) + churn * (0.62 + 0.3 * lace.y) * (1.0 - 0.45 * wall) + threads * wall * 0.28, 0.0, 1.25);
   float foam = smoothstep(1.02 - cover, 1.32 - cover * 0.75, web + 0.18) * smoothstep(0.02, 0.2, cover);
   float haze = clamp(cover, 0.0, 1.0) * 0.16;
   vec3 foamColor = mix(vec3(0.93, 0.97, 0.96), vec3(0.50, 0.60, 0.66), uStorm * 0.75) * (0.72 + 0.35 * max(dot(N, uSunDir), 0.0)) * mix(vec3(1.0), vec3(0.24, 0.33, 0.50), uNight) + uFlash * 0.4;
@@ -198,7 +226,7 @@ export class Water {
       ...Object.fromEntries(Object.entries(field.gpu).map(([k, value]) => [k, { value }])),
       uDetail: { value: detail }, uFerns: { value: ferns }, uShore: { value: shoreMap() }, uStander: { value: new Vector3() },
       uCenter: { value: new Vector2() }, uFogRange: { value: new Vector2(90, 520) },
-      uShock: { value: new Vector4() }, uShockAge: { value: 1 },
+      uSwell: { value: field.swell.texture }, uSwellBox: { value: field.swell.box }, uShock: { value: new Vector4() }, uShockAge: { value: 1 },
     };
     this.mesh = new Mesh(seaGrid(segments), new ShaderMaterial({
       uniforms: this.uniforms, vertexShader: VERTEX, fragmentShader: FRAGMENT, transparent: true, fog: false,
@@ -213,12 +241,15 @@ export class Water {
     this.mesh.geometry = seaGrid(n);
   }
 
+  /** Ground ahead that should be drawn finely, as far from the eye as this. */
+  readonly lead = new Vector2();
+
   /** Sends a pulse of electricity across the surface. */
   shock(x: number, z: number, radius: number) { this.uniforms.uShock.value.set(x, z, radius, 1); this.uniforms.uShockAge.value = 0; }
 
   update(dt: number, displayTime: number, eye: Vector3) {
     this.field.present(displayTime);
-    this.uniforms.uCenter.value.set(eye.x, eye.z);
+    this.uniforms.uCenter.value.set(eye.x + this.lead.x, eye.z + this.lead.y);
     this.uniforms.uShockAge.value = Math.min(1, this.uniforms.uShockAge.value + dt / 2.6);
     const s = env.uStorm.value;
     this.uniforms.uFogRange.value.set(90 - 50 * s, 520 - 140 * s);

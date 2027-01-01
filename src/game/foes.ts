@@ -178,7 +178,7 @@ export class Foes {
     switch (h.kind) {
       case 'surge': f.wet = 6; f.burn = 0; f.velocity.addScaledVector(h.weight === 'burst' ? v.subVectors(f.position, h.at).setY(0).normalize() : h.dir, (h.weight === 'stream' ? 1.5 : 12) * give); break;
       case 'gale':
-        if (h.weight === 'burst') { f.velocity.y = 12 * (give > 0.5 ? 1 : give + 0.25); f.stun = Math.max(f.stun, 1.1 * give + 0.2); } else if (h.weight === 'stream') f.velocity.addScaledVector(h.dir, 2.7 * give + 0.1);
+        if (h.weight === 'burst') { f.velocity.y = 12 * (give > 0.5 ? 1 : give + 0.25); f.stun = Math.max(f.stun, 1.1 * give + 0.2); } else if (h.weight === 'stream') f.velocity.addScaledVector(h.dir, 2.7 * give + 0.1); else if (h.damage > 30) f.velocity.addScaledVector(v.copy(h.dir).setY(0.45), 17 * give);
         break;
       case 'ember':
         if (f.kind === 'wyrm' || f.kind === 'cinder') break;
@@ -186,6 +186,7 @@ export class Foes {
         f.chill = Math.max(0, f.chill - 0.2);
         if (h.weight !== 'stream') f.velocity.addScaledVector(v.subVectors(f.position, h.at).setY(0).normalize(), 9 * give);
         break;
+      case 'stone': f.velocity.addScaledVector(h.weight === 'stream' ? h.dir : v.subVectors(f.position, h.at).setY(3).normalize(), (h.weight === 'stream' ? 0.5 : 11) * give); f.stun = Math.max(f.stun, h.weight === 'stream' ? 0.05 : 0.55 * give); f.poise += damage * 0.35; break;
       case 'star': f.heavy = Math.max(f.heavy, h.weight === 'stream' ? 1.2 : 2.5); if (h.weight === 'big' && h.damage > 40) f.velocity.addScaledVector(v.subVectors(f.position, h.at).setY(2).normalize(), 15 * give); break;
       case 'frost':
         f.burn = 0; f.chill += (h.damage / 26) * lerp(1, f.breed.boss ? 0.12 : 0.35, f.breed.heft);

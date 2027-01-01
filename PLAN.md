@@ -1,11 +1,11 @@
 # Stormkeeper: plan
 
 A mobile-first 3D game for Android Chrome. You play the Stormkeeper, a fast, finned, scarf-trailing
-guardian construct, and explore a small island chain with water, wind, ice, lightning, fire and space.
+guardian construct, and explore a small island chain with water, wind, ice, lightning, fire, space and earth.
 
 ## Player experience
 
-- Left thumb: floating joystick. Right thumb: drag to look, cast, burst, jump, and a dodge, and a wheel for the six elements.
+- Left thumb: floating joystick. Right thumb: drag to look, cast, burst, jump, and a dodge, an open hand that takes hold of the world, and a wheel for the seven elements.
 - Full tilt sprints. At speed the Stormkeeper skims over the sea and can launch off wave crests.
 - No timer. Find places, clear camps, open chests, beat two guardians. Progress is saved.
 
@@ -33,12 +33,15 @@ Considered and left out:
 - `src/world/waves.ts` holds **the** wave function. Its body is written once in a subset valid as both
   GLSL and JavaScript, compiled into the water vertex shader and into the physics sampler.
 - `src/physics.ts` wraps Rapier: fixed 60 Hz steps, interpolation for display, buoyancy sampling.
-- `src/powers/` has six elements, each with a stream, a burst and a great power. All report what they hit in one form, which
+- `src/powers/` has seven elements, each with a stream, a burst, a great power and a way of shaping the world (`shaping.ts`). All report what they hit in one form, which
   water, floating bodies, ruins, foes and seals answer in their own way.
 - `src/world/ruins.ts` pre-fractures a few block shapes and draws all blocks and debris in one
   `BatchedMesh`.
 - `src/creature/` builds the creature from code as one skinned mesh with procedural animation.
 - `src/world/layout.ts` holds the shape of the land as one baked height grid, read by drawing, physics, plants, foes and the map.
+- `src/world/earth.ts` moves that grid: craters, mounds, torn soil and molten rock, with firm ground under whatever was built. `terrain.ts`
+  draws it in 49 tiles, each rebuilt when it changes and skipped when out of view.
+- `src/world/swell.ts` is a live simulation of the sea around the player, 115 m wide, added to the wave function for drawing and physics alike.
 - `src/game/journal.ts` has the rules of progress, free of rendering so that they can be unit tested. `adventure.ts` connects them to
   the world, `foes.ts` has the enemies and `finds.ts` the shards and chests.
 
@@ -55,11 +58,12 @@ Considered and left out:
    This replaced the island challenge of milestone 5
 9. Fire and space, dodging, fairer guardians, swimming, gliding and running animation, sleeker interface
 10. Day and night with glow, Cinder Isle with its altars and third guardian, and boons
+11. Shaping the world: earth, a sea that parts, ground that is dug, melted and raised, and the open hand
 
 ## Performance budget (mid-range Android)
 
 - Pixel ratio capped at 1.5, with automatic resolution scaling below that
-- About 115 draw calls at most and 330k triangles on high (90 and 195k on low), one shadow map
+- About 145 draw calls at most and 310k triangles on high (115 and 185k on low), one shadow map
 - One post-processing chain on high only: glow at half size and below, merged with vignette and tone mapping into a single last pass.
   It is the first thing switched off when the frame rate drops. Low quality draws straight to the screen
 - Debris: 70 pieces on high, 28 on low, recycled oldest first

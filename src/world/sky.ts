@@ -17,6 +17,10 @@ export const env = {
   uWhirl: { value: [new Vector4(0, 0, 1, 0), new Vector4(0, 0, 1, 0)] },
   /** The state of land and sea, from living.ts. */
   uLiving: { value: null as Texture | null },
+  /** How the ground has been moved, torn and melted. */
+  uGround: { value: null as Texture | null },
+  /** How far the sea floor shows itself. */
+  uBare: { value: 0 },
   uNoise: { value: null as Texture | null },
   /** Whoever the camera follows. */
   uSubject: { value: new Vector3() },

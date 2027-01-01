@@ -24,7 +24,7 @@ import { DODGE, DODGE_WAIT } from './player';
 import { Wings } from './creature/wings';
 import { Cinder } from './world/cinder';
 import { Landmarks } from './world/landmarks';
-import { PLACES, SPAWN, terrainHeight } from './world/layout';
+import { PLACES, SPAWN, gridX, terrainHeight } from './world/layout';
 import { Fireflies } from './world/fireflies';
 import { Floaters } from './world/floaters';
 import { Particles } from './world/particles';
@@ -32,15 +32,16 @@ import { Rain } from './world/rain';
 import { Ruins } from './world/ruins';
 import { Living } from './world/living';
 import { Sky, env } from './world/sky';
+import { Earth } from './world/earth';
 import { Terrain } from './world/terrain';
 import { frostFerns, groundGrain, waterDetail } from './world/textures';
 import { Water } from './world/water';
 import { WaveField } from './world/waves';
 
 /** What the second jump becomes in each element. */
-const AIR: Record<PowerId, AirJump> = { surge: { up: 1.1, dash: 0, count: 1 }, gale: { up: 1.28, dash: 0, count: 1 }, frost: { up: 0.95, dash: 0, count: 2 }, bolt: { up: 0.8, dash: 10, count: 1 }, ember: { up: 1.2, dash: 5, count: 1 }, star: { up: 0.62, dash: 19, count: 1 } };
+const AIR: Record<PowerId, AirJump> = { surge: { up: 1.1, dash: 0, count: 1 }, gale: { up: 1.28, dash: 0, count: 1 }, frost: { up: 0.95, dash: 0, count: 2 }, bolt: { up: 0.8, dash: 10, count: 1 }, ember: { up: 1.2, dash: 5, count: 1 }, star: { up: 0.62, dash: 19, count: 1 }, stone: { up: 1.14, dash: 0, count: 1 } };
 /** Each element's own light, 0 to 1. */
-const TINT: Record<PowerId, [number, number, number]> = { surge: [0.45, 0.8, 1], gale: [0.7, 1, 0.82], frost: [0.76, 0.95, 1], bolt: [1, 0.9, 0.5], ember: [1, 0.55, 0.2], star: [0.7, 0.48, 1] };
+const TINT: Record<PowerId, [number, number, number]> = { surge: [0.45, 0.8, 1], gale: [0.7, 1, 0.82], frost: [0.76, 0.95, 1], bolt: [1, 0.9, 0.5], ember: [1, 0.55, 0.2], star: [0.7, 0.48, 1], stone: [0.85, 0.68, 0.48] };
 
 export class Game {
   settings = loadSettings();
@@ -54,6 +55,7 @@ export class Game {
   camera!: FollowCamera;
   sky!: Sky;
   terrain!: Terrain;
+  earth!: Earth;
   living!: Living;
   waves!: WaveField;
   water!: Water;
@@ -126,8 +128,10 @@ export class Game {
     const grain = groundGrain();
     this.living = new Living();
     this.physics.onStep.push((dt) => this.living.step(dt));
-    this.terrain = new Terrain(this.scene, this.physics, grain, ferns);
-    this.waves = new WaveField();
+    this.earth = new Earth(this.physics);
+    this.terrain = new Terrain(this.scene, this.physics, this.earth, grain, ferns);
+    this.waves = new WaveField(); this.waves.swell.living = this.living; const first = new Set<number>(); this.physics.world.colliders.forEach((c) => first.add(c.handle));
+    this.earth.onShape.push((b) => { this.living.reshape(gridX(b.i0), gridX(b.j0), gridX(b.i1), gridX(b.j1), (x, z) => this.earth.soilAt(x, z)); this.waves.swell.resound(); });
     this.physics.onStep.push((dt) => this.waves.advance(dt, this.physics.time));
     this.waterSegments = this.profile.waterSegments;
     this.water = new Water(this.scene, this.waves, detail, ferns, this.profile.waterSegments);
@@ -142,18 +146,28 @@ export class Game {
     this.cinder = new Cinder(this.scene, this.physics, this.particles, grain);
     this.landmarks.onBounce.push((at) => { this.audio?.play('boing', at); this.creature.jump(1); });
     this.creature = new Creature(this.scene); this.wings = new Wings(this.scene);
-    this.powers = new Powers(this, { ferns, detail });
+    this.powers = new Powers(this, { ferns, detail, grain });
+    this.powers.shaping.onSound = (s, at) => this.audio?.play(s, at);
+    this.powers.onCrack = (at) => this.audio?.play('stone', at);
     this.ruins = new Ruins(this.scene, this.physics, this.particles, grain);
     this.powers.onHit.push((h) => this.ruins.hit(h));
     this.powers.aimables.push(() => this.looseBodies(), () => this.ruins.aimables());
     this.powers.onCast.push((id) => this.creature.play(id));
-    this.powers.onBurst.push((id) => { this.creature.play(id, true); this.audio?.play(({ surge: 'splashring', gale: 'updraft', frost: 'crystal', bolt: 'zap', ember: 'flare', star: 'starfall' } as const)[id]); });
+    this.powers.onBurst.push((id) => { this.creature.play(id, true); this.audio?.play(({ surge: 'splashring', gale: 'updraft', frost: 'crystal', bolt: 'zap', ember: 'flare', star: 'starfall', stone: 'rip' } as const)[id]); });
     this.rain = new Rain(this.scene);
     this.audio = new Audio();
     this.adventure = new Adventure(this, grain);
+    // Whatever was built stands on firm ground.
+    this.waves.swell.keeper = this.player.position;
+    this.physics.world.colliders.forEach((c) => {
+      if (first.has(c.handle) || c.parent()?.isDynamic() || c.handle === this.player.collider.handle) return;
+      const p = c.translation(), h = c.shape as { halfExtents?: { x: number; z: number }; radius?: number };
+      const over = p.y - terrainHeight(p.x, p.z);
+      if (over > 0 && over < 4) this.earth.protect(p.x, p.z, clamp(h.halfExtents ? Math.hypot(h.halfExtents.x, h.halfExtents.z) : h.radius ?? 1, 0.3, 4) + 0.6, 2.2);
+    });
     this.hud.camera = this.camera.camera;
     this.choose('surge', true);
-    this.powers.onCast.push((id) => this.audio?.play(id));
+    this.powers.onCast.push((id) => this.audio?.play(id === 'stone' ? 'quake' : id));
     this.powers.onBoom = (at) => { this.audio?.play('boom', at); this.sky.flash(0.25); buzz(40); };
     this.creature.onStep = (side, hard) => { this.audio?.play('step'); this.footfall(side, hard); };
     this.creature.onStroke = (at) => this.particles.emit({ at: tmp.copy(at).setY(this.waves.sample(at.x, at.z).y + 0.05), count: 9, spread: 0.12, velocity: tmp2.copy(this.player.velocity).multiplyScalar(0.3).setY(1.9), scatter: 1.1, gravity: 10, life: 0.5, size: 0.14, look: 'drop', color: [0.86, 0.98, 1], alpha: 0.9 });
@@ -202,7 +216,7 @@ export class Game {
   }
   /** Forgets everything and begins again on the beach. */
   restart() {
-    this.player.place(this.spawnPoint()); this.waves.surges.length = 0; this.waves.ices.length = 0; this.powers.reset(); this.living.reset(); this.ruins.reset(); this.landmarks.reset();
+    this.player.place(this.spawnPoint()); this.waves.surges.length = 0; this.waves.ices.length = 0; this.powers.reset(); this.earth.reset(); this.earth.flush(); this.terrain.reset(); this.waves.swell.reset(); this.living.reset(); this.ruins.reset(); this.landmarks.reset();
     this.adventure.startOver(); this.choose('surge', true); this.camera.snap(this.player.position, 0);
   }
   choose(id: PowerId, quiet = false) { this.powers.current = id; this.player.airJump = AIR[id]; this.hud.choose(id, quiet); if (!quiet) this.audio?.play('select'); }
@@ -278,19 +292,20 @@ export class Game {
     if (this.input.takeLock()) adventure.toggleLock();
     if (adventure.fallen) this.player.setIntent(0, 0, false, false);
     if (this.input.wantsDodge && !adventure.fallen && this.tryDodge(w)) this.input.dodged();
-    powers.hold(this.input.castHeld && !adventure.fallen);
+    powers.hold(this.input.castHeld && !adventure.fallen); powers.shape(this.input.shapeHeld && !adventure.fallen);
     // A great power that is still gathering answers with the quick one instead.
     if (burst && !adventure.fallen && !(burst === 'big' && powers.cast(powers.current, w))) powers.burst();
     this.powers.update(dt);
-    this.player.speedScale = (powers.streaming ? 0.72 : 1) * (adventure.journal.boons.has('tailwind') ? 1.17 : 1);
+    this.player.speedScale = (powers.streaming ? 0.72 : powers.shaping.active ? 0.86 : 1) * (adventure.journal.boons.has('tailwind') ? 1.17 : 1);
     if (this.player.rolling > 0 && adventure.journal.boons.has('ghost')) powers.pass(this.player.position, this.stepping);
-    this.hud.ability(powers.quick[powers.current], powers.ready[powers.current], this.input.charge, 1 - Math.max(0, this.player.dodgeWait) / DODGE_WAIT);
+    this.hud.ability(powers.quick[powers.current], powers.ready[powers.current], this.input.charge, 1 - Math.max(0, this.player.dodgeWait) / DODGE_WAIT, powers.shaping.grip, !!powers.shaping.active);
     this.physics.update(dt);
     this.player.interpolate();
     const { position, facing, velocity, motion } = this.player, slope = this.waves.sample(position.x, position.z);
-    this.creature.update(dt, { position, facing, velocity, motion, ground: Math.max(terrainHeight(position.x, position.z), slope.y, this.living.footing(position.x, position.z, slope.y) ?? -99), slopeX: slope.nx, slopeZ: slope.nz, stream: powers.streaming, pitch: powers.pitch, watch: adventure.target?.position ?? adventure.interest });
+    this.creature.update(dt, { position, facing, velocity, motion, ground: Math.max(terrainHeight(position.x, position.z), slope.y, this.living.footing(position.x, position.z, slope.y) ?? -99), slopeX: slope.nx, slopeZ: slope.nz, stream: powers.streaming, shape: powers.shaping.active, pitch: powers.pitch, watch: adventure.target?.position ?? adventure.interest });
     this.wings.update(dt, motion === 'glide', this.creature, TINT[powers.current], velocity);
-    this.camera.update(real, this.player.position, this.player.velocity, this.input.takeLook(), this.input.lookIdle, motion === 'air' || motion === 'glide', adventure.target?.position ?? null, this.creature.dip, !!powers.streaming);
+    this.camera.update(real, this.player.position, this.player.velocity, this.input.takeLook(), this.input.lookIdle, motion === 'air' || motion === 'glide', adventure.target?.position ?? null, this.creature.dip, !!powers.streaming, !!powers.shaping.active);
+    this.earth.update(dt, position); this.terrain.update(dt, this.waves.swell.active);
     this.floaters.update();
     this.ruins.update(dt);
     this.wake(dt);
@@ -345,6 +360,7 @@ export class Game {
       case 'frost': pt.emit({ at, count: 30, spread: 0.45, velocity: tmp2.set(0, -1, 0), scatter: 3, gravity: 7, life: 0.9, size: 0.17, look: 'spark', color: [0.78, 0.96, 1], alpha: 1, glow: 0.9 }); this.fx.ring(at, 1.6, 0xbdefff, 0.5); break;
       case 'ember': pt.emit({ at, count: 26, spread: 0.3, velocity: tmp2.set(0, -4, 0), scatter: 2.6, gravity: -3, life: 0.7, size: 0.95, grow: 0.4, look: 'flame', color: [1, 0.52, 0.15], alpha: 0.95, glow: 0.75 }); this.fx.ring(at, 2.4, 0xff9a4a, 0.4); break;
       case 'star': pt.emit({ at, count: 34, spread: 0.4, scatter: 4, life: 0.7, size: 0.18, look: 'spark', color: [0.8, 0.62, 1], alpha: 1, glow: 1 }); pt.emit({ at, count: 4, spread: 0.2, scatter: 0.4, life: 0.45, size: 2, grow: -0.6, color: [0.4, 0.15, 0.95], alpha: 0.6, glow: 1 }); this.fx.ring(at, 2.6, 0xb58cff, 0.4); this.trail = 0.3; break;
+      case 'stone': for (let i = 0; i < 4; i++) this.powers.chunks.toss('earth', tmp2.set(at.x + (i % 2 ? 0.35 : -0.35), at.y - 0.2, at.z + (i > 1 ? 0.35 : -0.35)).clone(), new Vector3((i % 2 ? 1.5 : -1.5), -5, (i > 1 ? 1.5 : -1.5)), 0.34); pt.emit({ at, count: 26, spread: 0.4, velocity: tmp2.set(0, -3, 0), scatter: 3, gravity: 12, life: 0.7, size: 0.16, look: 'dot', color: [0.5, 0.4, 0.28], alpha: 1 }); this.fx.ring(at, 2, 0xd9b183, 0.4); break;
       case 'bolt': pt.emit({ at, count: 30, spread: 0.3, velocity: tmp2.copy(p.velocity).multiplyScalar(-0.35), scatter: 5, gravity: 5, life: 0.5, size: 0.17, look: 'spark', color: [0.75, 0.9, 1], alpha: 1, glow: 1 }); this.fx.ring(at, 2.2, 0xffe89a, 0.35); break;
     }
   }

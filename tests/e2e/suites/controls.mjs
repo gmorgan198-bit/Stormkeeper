@@ -46,13 +46,13 @@ export default async function controls({ g, check, state }) {
   await press('.burst'); await g.step(0.1); await press('.burst', 'pointerup'); await g.step(0.05);
   check('a tap on burst is the quick move', await g.page.evaluate(() => window.game.powers.quick.frost < 1 && window.game.powers.ready.frost === 1));
 
-  // Six petals, each reached by sliding its own way.
+  // Seven petals, each reached by sliding its own way.
   const reached = [];
-  for (const [id, x, y] of [['surge', 0, -60], ['bolt', 52, -30], ['ember', 52, 30], ['frost', 0, 60], ['star', -52, 30], ['gale', -52, -30]]) {
+  for (const [id, x, y] of [['surge', 0, -60], ['bolt', 47, -37], ['ember', 58, 13], ['stone', 26, 54], ['frost', -26, 54], ['star', -58, 13], ['gale', -47, -37]]) {
     await press('.pick'); await press('.pick', 'pointermove', { clientX: 760 + x, clientY: 330 + y }); await press('.pick', 'pointerup', { clientX: 760 + x, clientY: 330 + y }); await g.step(0.05);
     if (await g.page.evaluate((id) => window.game.powers.current === id, id)) reached.push(id);
   }
-  check('all six elements can be reached by sliding', reached.length === 6, reached.join(' '));
+  check('all seven elements can be reached by sliding', reached.length === 7, reached.join(' '));
 
   // Dodge, with the real button
   await g.step(0.6);

@@ -22,6 +22,8 @@ export class FollowCamera {
   follow = true;
   /** How far back the view sits: 1 is normal. */
   zoom = 1;
+  /** Steps back to take in more of the world. */
+  private back = 1;
   private turnTo: number | null = null;
 
   constructor(private physics: Physics, private sea: Sea) {}
@@ -46,7 +48,7 @@ export class FollowCamera {
   /** Horizontal view direction. */
   forward(out: Vector3) { return out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); }
 
-  update(dt: number, position: Vector3, velocity: Vector3, look: { x: number; y: number }, lookIdle: number, airborne = false, target: Vector3 | null = null, dip = 0, aiming = false) {
+  update(dt: number, position: Vector3, velocity: Vector3, look: { x: number; y: number }, lookIdle: number, airborne = false, target: Vector3 | null = null, dip = 0, aiming = false, wide = false) {
     this.clock += dt;
     this.yaw -= look.x * 0.0052;
     this.pitch = clamp(this.pitch + look.y * 0.0042, -0.35, 1.15);
@@ -76,7 +78,8 @@ export class FollowCamera {
 
     const cp = Math.cos(this.pitch);
     this.dir.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
-    const want = ((target ? 7.8 : 6.8) + speed * 0.09) * this.zoom;
+    this.back = lerp(this.back, wide ? 1.3 : 1, damp(wide ? 2.5 : 1.6, dt));
+    const want = ((target ? 7.8 : 6.8) + speed * 0.09) * this.zoom * this.back;
     const hit = this.physics.ray(this.focus, this.dir, want + 0.4, 'terrain', 'solid');
     const free = hit === null ? want : Math.max(1.2, hit - 0.35);
     this.distance = free < this.distance ? lerp(this.distance, free, damp(24, dt)) : lerp(this.distance, free, damp(3, dt));
@@ -88,7 +91,10 @@ export class FollowCamera {
     this.side = lerp(this.side, aiming ? 1.35 : 0, damp(aiming ? 5 : 3, dt));
     right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).multiplyScalar(this.side * Math.min(1, this.distance / 5));
     cam.position.add(right);
-    cam.lookAt(look0.copy(this.focus).add(right));
+    // Looks over the keeper's head at the work in hand.
+    const over = (this.back - 1) / 0.3, free2 = Math.min(1, this.distance / 5) * over;
+    cam.position.y += 1.5 * free2;
+    cam.lookAt(look0.copy(this.focus).add(right).addScaledVector(ahead.set(-Math.sin(this.yaw), 0.05, -Math.cos(this.yaw)), 5 * free2));
     this.shake = Math.max(0, this.shake - dt * 1.6);
     if (this.shake > 0) {
       const a = this.shake * this.shake * 0.35, t = this.clock * 38;
@@ -99,4 +105,4 @@ export class FollowCamera {
     if (Math.abs(cam.fov - fov) > 0.02) { cam.fov = lerp(cam.fov, fov, damp(4, dt)); cam.updateProjectionMatrix(); }
   }
 }
-const right = new Vector3(), look0 = new Vector3();
+const ahead = new Vector3(), right = new Vector3(), look0 = new Vector3();

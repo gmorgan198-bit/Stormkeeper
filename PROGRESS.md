@@ -118,7 +118,24 @@ The island defence (milestone 5) is gone, as asked. The beacons, the timer and t
 - **Boons.** Fourteen, offered three at a time. Saves from before this version are owed a choice for each level and guardian already won.
 - Fixed: being carried somewhere by the map or after a fall did not give back the dodge in mid-air.
 
+## Shaping the world
+
+- **The ground moves for good.** It is a height grid that powers can push down, pull up, tear and melt, and the player, foes, plants, loose
+  things and the map's rules all stand on the result. Craters show topsoil, clay and rock by depth. Trees are uprooted whole. Scars last
+  a few minutes, then close while nobody is near. Ground under buildings, lamps, altars and chests does not give way.
+- **The sea is simulated** in a square around the player. What is pushed aside stands as walls, and falls back, breaks and sloshes by
+  itself. The sea bed is real ground down to 14 m, with sand, weed and shells. At rest the simulation switches off.
+- **The open hand**, a new button, one move for each element, steered by looking and limited by a grip that refills.
+- **Earth**, a seventh element with the usual stream, burst, great power and second jump.
+- **Older powers leave marks too**: the phoenix, the black hole, falling stars, thunderclap and Skybreaker dig craters, and over the sea they dent it.
+- **Three hidden chests**: two on the sea bed and one under the grass. Two boons: Aftershock, and a longer grip.
+- **The ground is drawn in tiles**, so what is behind the camera is skipped. Grass and trees are still one piece each.
+
 ## Problems met and what was done
+
+- The parted sea first stayed open as a hole that spread. Neighbouring cells of the simulation reckoned the flow between them differently,
+  so water was lost. They now share one figure, and tests check that the sea closes and comes to rest.
+- Rebuilding solid ground while digging caused hitches. Drawing is rebuilt 24 times a second, and the solid part one tile at a time.
 
 - On a phone, a black block covered much of the view and followed the player. The likely cause: the creature's rim light took a power of a number
   that rounding can push below zero, which gives "not a number" on some graphics chips, and the glow's blur spread that pixel.
@@ -152,11 +169,15 @@ From `npm run bench`, desktop Chromium with the CPU slowed 4x, game logic and ph
 | The first four great powers at once | 4.1 ms | 6.2 ms | 11.4 ms |
 | Grass fire with two whirlwinds | 3.2 ms | 4.4 ms | 4.9 ms |
 | Scoria at night | 2.4 ms | 3.0 ms | 4.6 ms |
+| Parting the sea | 7.5 ms | 9.8 ms | 14.3 ms |
+| Digging, then a volcano | 6.5 ms | 17.4 ms | 19.1 ms |
+
+The last two rows are from a later day, when the island row read 3.1 ms. While the sea is in motion, every scene costs about 4 ms more.
 
 The speed of the test machine varies from day to day by up to three times, so compare rows with each other, not with older tables.
 
-Drawing, over seven views: 74 to 115 draw calls and 300k to 330k triangles on high, of which the glow is about 15 calls, and 37 to 86
-calls and 171k to 195k triangles on low. That is above the budget set before the fourth island (100 and 300k, 170k on low). Download: about 2 MB
+Drawing, over seven views: 79 to 145 draw calls and 247k to 307k triangles on high, of which the glow is about 15 calls, and 42 to 115
+calls and 118k to 182k triangles on low. Tiles of ground brought more calls and fewer triangles than before. Download: about 2 MB
 compressed, most of it the physics engine.
 
 ## Publishing: steps for the repository owner
@@ -168,6 +189,9 @@ compressed, most of it the physics engine.
 
 ## Could not test
 
+- **Shaping the world on a real phone.** The simulated sea and the rebuilding of ground were timed with a slowed processor only. Digging is the
+  likeliest place for a short hitch. The walls of water fill the screen with a costly shader, which only a phone's GPU can judge.
+- **How the open hand feels**: steering by looking, how long the grip lasts, and whether its button sits well under a thumb.
 - **A real phone.** Everything ran in desktop Chromium emulating one, with a software renderer. Touch events are real
   browser touch events, but frame rate, GPU time, heat and battery on Android are unknown. The CPU numbers above
   leave out drawing.

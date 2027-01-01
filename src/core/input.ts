@@ -1,7 +1,7 @@
 import { clamp } from './math';
 
-export type PowerId = 'surge' | 'gale' | 'frost' | 'bolt' | 'ember' | 'star';
-export const POWER_IDS: PowerId[] = ['surge', 'gale', 'frost', 'bolt', 'ember', 'star'];
+export type PowerId = 'surge' | 'gale' | 'frost' | 'bolt' | 'ember' | 'star' | 'stone';
+export const POWER_IDS: PowerId[] = ['surge', 'gale', 'frost', 'bolt', 'ember', 'star', 'stone'];
 
 /** Analogue stick value from a drag, with a dead zone and a unit-circle clamp. */
 export function stickValue(dx: number, dy: number, radius: number, dead = 0.12) {
@@ -33,6 +33,10 @@ export class Input {
   private jumpQueued = false;
   /** The cast control is down. */
   castHeld = false;
+  /** The open hand is down: take hold of the world. */
+  shapeHeld = false;
+  /** When the left trigger went down, to tell a tap from a hold. */
+  private gripAt = -1;
   /** An element chosen from the keyboard, waiting to be taken. */
   private chosen: PowerId | null = null;
   private burstAt = -1;
@@ -74,10 +78,11 @@ export class Input {
       if (e.repeat || !this.enabled) return;
       this.keys.add(e.code);
       if (e.code === 'Space') { this.pressJump(true); e.preventDefault(); }
-      const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(e.code);
+      const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7'].indexOf(e.code);
       if (n >= 0) this.chosen = POWER_IDS[n]!;
       if (e.code === 'KeyF') this.pressCast(true);
       if (e.code === 'KeyE') this.pressBurst(true);
+      if (e.code === 'KeyG') this.pressShape(true);
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyQ') this.pressDodge();
       if (e.code === 'KeyR' || e.code === 'Tab') { this.pressLock(); e.preventDefault(); }
     });
@@ -86,6 +91,7 @@ export class Input {
       if (e.code === 'Space') this.pressJump(false);
       if (e.code === 'KeyF') this.pressCast(false);
       if (e.code === 'KeyE') this.pressBurst(false);
+      if (e.code === 'KeyG') this.pressShape(false);
     });
     window.addEventListener('blur', () => this.reset());
   }
@@ -96,7 +102,7 @@ export class Input {
     this.padMove.x = this.padMove.y = 0; this.pinched = 1; this.step = 0; this.centre = false; this.tappedAt = -1;
     this.touch.x = this.touch.y = 0;
     this.jumpHeld = this.jumpQueued = false;
-    this.castHeld = this.lock = false; this.dodge = 0; this.burstAt = -1; this.burst = this.chosen = null;
+    this.castHeld = this.shapeHeld = this.lock = false; this.gripAt = -1; this.dodge = 0; this.burstAt = -1; this.burst = this.chosen = null;
     this.stickEl.classList.remove('active');
   }
 
@@ -181,6 +187,7 @@ export class Input {
     if (down) this.jumpQueued = true;
   }
   pressCast(down: boolean) { this.castHeld = down && this.enabled; }
+  pressShape(down: boolean) { this.shapeHeld = down && this.enabled; }
   /** A tap is a burst. Held until the ring fills, it is the great power. */
   pressBurst(down: boolean) {
     if (!this.enabled) return;
@@ -224,7 +231,11 @@ export class Input {
     if (cast !== null) this.pressCast(cast);
     if (burst !== null) this.pressBurst(burst);
     if (changed(PAD.b)) this.pressDodge();
-    if (changed(PAD.lt)) this.pressLock();
+    // A tap locks on. Held, it is the open hand.
+    const grip = changed(PAD.lt);
+    if (grip) this.gripAt = this.clock;
+    if (grip === false) { if (this.gripAt >= 0) this.pressLock(); else this.pressShape(false); this.gripAt = -1; }
+    if (this.gripAt >= 0 && this.clock - this.gripAt > TAP) { this.gripAt = -1; this.pressShape(true); }
     if (changed(PAD.r3)) this.centre = true;
     if (changed(PAD.lb)) this.step = -1;
     if (changed(PAD.rb)) this.step = 1;

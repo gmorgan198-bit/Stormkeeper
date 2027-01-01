@@ -85,11 +85,11 @@ export class Ruins {
       const d = b.position.distanceTo(h.at);
       if (h.kind === 'frost') { b.brittle = true; this.mesh.setColorAt(b.instance, frosted); }
       else if (h.kind === 'gale' && h.weight === 'burst') continue;
-      else if (b.brittle || (h.kind === 'bolt' && d < 2.3) || (h.weight === 'big' && (h.kind === 'ember' || h.kind === 'star') && h.damage > 60 && d < 3.4)) broken.push(b);
-      else if (h.kind === 'bolt' || (h.weight === 'big' && h.damage > 60 && (h.kind === 'ember' || h.kind === 'star')) || (h.kind === 'surge' && b.state === 'standing')) shaken.push(b);
+      else if (b.brittle || (h.kind === 'bolt' && d < 2.3) || (h.weight === 'big' && (h.kind === 'ember' || h.kind === 'star' || h.kind === 'stone') && h.damage > 60 && d < 3.4)) broken.push(b);
+      else if (h.kind === 'bolt' || (h.weight === 'big' && h.damage > 60 && (h.kind === 'ember' || h.kind === 'star' || h.kind === 'stone')) || (h.kind === 'surge' && b.state === 'standing')) shaken.push(b);
     }
     broken.sort((a, b) => a.position.distanceToSquared(h.at) - b.position.distanceToSquared(h.at));
-    const cone = h.cos > -1, blast = h.kind === 'bolt' || h.kind === 'star' ? 9 : 7;
+    const cone = h.cos > -1, blast = h.kind === 'bolt' || h.kind === 'star' || h.kind === 'stone' ? 9 : 7;
     const shove = (p: Vector3) => {
       v.subVectors(p, h.at).normalize().multiplyScalar(cone ? 2 : blast);
       if (cone || h.kind === 'surge') v.addScaledVector(h.dir, blast);

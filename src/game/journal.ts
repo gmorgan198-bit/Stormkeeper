@@ -3,8 +3,8 @@ import { ALTARS, CINDER_BEACH, COVE, HEAD, HOLLOW, KILN, NICHE, PINES, PLACES, R
 import { BOONS, offer, type BoonId } from './boons';
 import type { FoeKind } from './foeShapes';
 
-/** What keeps a chest shut: an element, whoever guards the place, or nothing. */
-export type Seal = PowerId | 'guard' | null;
+/** What keeps a chest shut: an element, whoever guards the place, the sea above it, or nothing. A stone seal means it is buried. */
+export type Seal = PowerId | 'guard' | 'sea' | null;
 export interface Chest { id: string; place: string; x: number; z: number; seal: Seal; heart: boolean; hint: string }
 export const CHESTS: Chest[] = [
   { id: 'falls', place: 'falls', ...NICHE, seal: null, heart: true, hint: '' },
@@ -18,6 +18,9 @@ export const CHESTS: Chest[] = [
   { id: 'storm', place: 'storm', x: STORM.x + 7, z: STORM.z - 3, seal: 'guard', heart: false, hint: 'Sealed while the Warden stands.' },
   { id: 'cinder', place: 'cinder', x: CINDER_BEACH.x - 2.7, z: CINDER_BEACH.z + 3.6, seal: 'guard', heart: false, hint: 'Sealed while the cinderlings play.' },
   { id: 'kiln', place: 'kiln', x: KILN.x - TOWARDS.x * 8, z: KILN.z - TOWARDS.z * 8, seal: 'guard', heart: true, hint: 'Sealed while Scoria burns.' },
+  { id: 'sunk', place: 'court', x: 6, z: 104, seal: 'sea', heart: true, hint: 'Something glows on the sea bed. If only the water would stand aside.' },
+  { id: 'deep', place: 'pines', x: -10, z: -96, seal: 'sea', heart: false, hint: 'Something glows on the sea bed. If only the water would stand aside.' },
+  { id: 'buried', place: 'court', x: 20, z: 50, seal: 'stone', heart: false, hint: 'Something is buried here. Lift the ground away.' },
 ];
 export interface Camp { id: string; foes: [FoeKind, number][]; text: string }
 /** In the order they are worth trying. */
@@ -101,7 +104,7 @@ export class Journal {
     if (altar) return { kind: 'altar', id: altar.id, text: `Wake the altar of ${ALTAR_NAME[altar.kind]}`, x: altar.x, z: altar.z };
     if (camp) { const p = placeOf(camp.id); return { kind: 'camp', id: camp.id, text: camp.text, x: p.x, z: p.z }; }
     const chest = closest(CHESTS.filter((c) => !this.chests.has(c.id)));
-    if (chest) return { kind: 'chest', id: chest.id, text: `Something is hidden at ${placeOf(chest.place).name}`, x: chest.x, z: chest.z };
+    if (chest) return { kind: 'chest', id: chest.id, text: chest.seal === 'sea' ? 'Part the sea where the bed glows' : chest.seal === 'stone' ? 'Lift the ground where it glows' : `Something is hidden at ${placeOf(chest.place).name}`, x: chest.x, z: chest.z };
     return { kind: 'done', id: '', text: 'The islands are yours to wander', x: at.x, z: at.z };
   }
 }

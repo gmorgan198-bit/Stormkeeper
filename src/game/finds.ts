@@ -7,8 +7,10 @@ import type { Particles } from '../world/particles';
 import type { WaveField } from '../world/waves';
 import { CHESTS, SHARDS, type Chest, type Journal } from './journal';
 
-const SEAL_COLOR = { surge: 0x4fb4ff, gale: 0x9dffc0, frost: 0xa8ecff, bolt: 0xffd95a, ember: 0xff8a3a, star: 0xb58cff, guard: 0xa25bff };
-interface Box { chest: Chest; at: Vector3; lid: Group; shell: Mesh<BufferGeometry, ShaderMaterial>; open: number; seal: number }
+/** How far down a buried chest lies. */
+const BURIED = 1.5;
+const SEAL_COLOR = { surge: 0x4fb4ff, gale: 0x9dffc0, frost: 0xa8ecff, bolt: 0xffd95a, ember: 0xff8a3a, star: 0xb58cff, stone: 0xffd27a, sea: 0x6ffff0, guard: 0xa25bff };
+interface Box { chest: Chest; at: Vector3; lid: Group; shell: Mesh<BufferGeometry, ShaderMaterial>; open: number; seal: number; group: Group; collider: RAPIER.Collider; rest: number }
 interface Mote { on: boolean; p: Vector3; v: Vector3; age: number; kind: 'heal' | 'spark' }
 
 /** Everything there is to pick up: shards, chests, and the small lights that healing comes in. */
@@ -46,7 +48,7 @@ export class Finds {
     const half = (r: number, w: number) => new CylinderGeometry(r, r, w, 12, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(0);
     const lid = merge([part(half(0.42, 1.25), 0x4a70b5, 0x31508a), part(half(0.46, 0.12).translate(-0.45, 0, 0), 0xe2bd55, 0xa97f2c), part(half(0.46, 0.12).translate(0.45, 0, 0), 0xe2bd55, 0xa97f2c), part(new OctahedronGeometry(0.15).translate(0, 0.02, 0.45), 0x8ff4ec)]).translate(0, 0, 0.41);
     this.boxes = CHESTS.map((chest) => {
-      const at = new Vector3(chest.x, terrainHeight(chest.x, chest.z), chest.z), g = new Group(), body = new Mesh(base, stone), top = new Group(), cover = new Mesh(lid, stone);
+      const at = new Vector3(chest.x, terrainHeight(chest.x, chest.z) - (chest.seal === 'stone' ? BURIED : 0), chest.z), g = new Group(), body = new Mesh(base, stone), top = new Group(), cover = new Mesh(lid, stone);
       body.castShadow = cover.castShadow = body.receiveShadow = true;
       top.add(cover); top.position.set(0, 0.62, -0.41); g.add(body, top); g.position.copy(at); g.rotation.y = Math.atan2(-chest.x * 0.3 - at.x * 0.1, 6);
       const shell = new Mesh(new SphereGeometry(1.25, 24, 16).translate(0, 0.55, 0), new ShaderMaterial({
@@ -55,8 +57,8 @@ export class Finds {
         fragmentShader: 'varying vec3 vP; varying float vF; uniform vec3 uColor; uniform float uPower; uniform float uTime; void main() { float band = smoothstep(0.86, 1.0, sin(vP.y * 9.0 - uTime * 2.0 + sin(atan(vP.x, vP.z) * 3.0 + uTime) * 0.9)); gl_FragColor = vec4(uColor * uPower * (pow(max(vF, 0.0), 2.2) * 0.9 + band * 0.4 + 0.05), 1.0); }',
       }));
       shell.renderOrder = 4; g.add(shell); scene.add(g);
-      physics.fixed(RAPIER.ColliderDesc.cuboid(0.62, 0.45, 0.42).setTranslation(at.x, at.y + 0.45, at.z));
-      return { chest, at, lid: top, shell, open: 0, seal: 1 };
+      const collider = physics.fixed(RAPIER.ColliderDesc.cuboid(0.62, 0.45, 0.42).setTranslation(at.x, at.y + 0.45, at.z));
+      return { chest, at, lid: top, shell, open: 0, seal: 1, group: g, collider, rest: at.y };
     });
   }
 
@@ -91,6 +93,9 @@ export class Finds {
       const open = j.chests.has(b.chest.id), sealed = j.sealed(b.chest);
       b.open = lerp(b.open, open ? 1 : 0, damp(5, dt)); b.seal = lerp(b.seal, sealed ? 1 : 0, damp(4, dt));
       b.lid.rotation.x = -b.open * 1.9; b.shell.visible = b.seal > 0.02;
+      // What is buried goes down with the ground that is dug from under it.
+      if (b.chest.seal === 'stone') { const y = Math.min(b.rest, terrainHeight(b.at.x, b.at.z)); if (Math.abs(y - b.at.y) > 0.005) { b.at.y = b.group.position.y = y; b.collider.setTranslation({ x: b.at.x, y: y + 0.45, z: b.at.z }); } }
+      if (sealed && (b.chest.seal === 'sea' || b.chest.seal === 'stone') && player.distanceTo(b.at) < 60 && Math.random() < dt * 9) { const sea = b.chest.seal === 'sea'; this.particles.emit({ at: v.set(b.at.x, sea ? this.waves.sample(b.at.x, b.at.z).y + 0.1 : b.rest + BURIED + 0.1, b.at.z), count: 1, spread: 1, velocity: rise, scatter: 0.3, life: 1.6, size: sea ? 0.2 : 0.15, look: 'spark', color: sea ? [0.5, 1, 0.94] : [1, 0.84, 0.45], alpha: 1, glow: 1 }); }
       const u = b.shell.material.uniforms; u.uPower!.value = b.seal; u.uTime!.value = time; b.shell.scale.setScalar(1 + (1 - b.seal) * 0.8);
       if (sealed && b.chest.seal === 'surge' && player.distanceTo(b.at) < 70) for (this.embers += dt * 60; this.embers > 1; this.embers--) {
         const a = Math.random() * 6.28, r = 1.2 + Math.random() * 0.7;

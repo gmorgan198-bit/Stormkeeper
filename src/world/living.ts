@@ -69,6 +69,16 @@ export class Living {
     env.uLiving.value = this.texture;
   }
 
+  /** The ground moved: what was land may be sea now, and torn soil has nothing to burn. */
+  reshape(x0: number, z0: number, x1: number, z1: number, soil: (x: number, z: number) => number) {
+    const lo = (v: number) => Math.max(1, Math.floor((v + HALF) / CELL) - 1), hi = (v: number) => Math.min(N - 2, Math.floor((v + HALF) / CELL) + 1);
+    for (let j = lo(z0); j <= hi(z1); j++) for (let i = lo(x0); i <= hi(x1); i++) {
+      const k = j * N + i, x = this.x(k), z = this.z(k);
+      this.height[k] = terrainHeight(x, z);
+      if (soil(x, z) > 0.4) { this.spent[k] = this.fuel[k]!; this.use(k); }
+    }
+  }
+
   private x(k: number) { return ((k % N) + 0.5) * CELL - HALF; }
   private z(k: number) { return (Math.floor(k / N) + 0.5) * CELL - HALF; }
   private cell(x: number, z: number) {

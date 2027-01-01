@@ -32,7 +32,7 @@ it('takes the short way round a circle', () => {
 
 describe('island layout', () => {
   it('puts important places on walkable dry land', () => {
-    for (const p of [HEART, SUMMIT, RING, HEAD, SPAWN, STORM_BEACON, ...CHESTS, ...CAMPS.map((c) => placeOf(c.id))]) expect(terrainHeight(p.x, p.z), JSON.stringify(p)).toBeGreaterThan(0.6);
+    for (const p of [HEART, SUMMIT, RING, HEAD, SPAWN, STORM_BEACON, ...CHESTS.filter((c) => c.seal !== 'sea'), ...CAMPS.map((c) => placeOf(c.id))]) expect(terrainHeight(p.x, p.z), JSON.stringify(p)).toBeGreaterThan(0.6);
     for (const p of [HEART, SUMMIT, RING, SPAWN, STORM_BEACON]) expect(terrainNormalY(p.x, p.z)).toBeGreaterThan(0.9);
   });
   it('gives the main island real height', () => expect(terrainHeight(SUMMIT.x, SUMMIT.z)).toBeGreaterThan(28));
@@ -62,7 +62,7 @@ describe('resolution scaler', () => {
 
 describe('element stepping', () => {
   it('goes round the wheel both ways', () => {
-    expect(stepElement('surge', -1)).toBe('star');
-    expect(stepElement('star', 1)).toBe('surge');
+    expect(stepElement('surge', -1)).toBe('stone');
+    expect(stepElement('stone', 1)).toBe('surge');
   });
 });

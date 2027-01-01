@@ -17,7 +17,7 @@ export default async function adventure({ g, check }) {
     await g.page.keyboard.down('f'); await g.step(hold); await g.page.keyboard.up('f');
     check(`the seal at ${id} breaks`, await run((id) => window.A.journal.solved.has(id), id)); await g.shot(`seal-${id}`);
   };
-  check('chests start sealed', await run(() => window.A.finds.boxes.filter((b) => window.A.journal.sealed(b.chest)).length === 10));
+  check('chests start sealed', await run(() => window.A.finds.boxes.filter((b) => window.A.journal.sealed(b.chest)).length === 13));
   await seal('ring', -42, 14, 1, '4', 0.8, Math.PI / 2);
   await seal('cove', -58, -25, 1, '1', 0.8, Math.PI / 2);
   await seal('turbine', -13, -30, 1, '2', 5, 0.2);
@@ -27,7 +27,7 @@ export default async function adventure({ g, check }) {
   check('an unsealed chest opens when you reach it', await run(() => window.A.journal.chests.has('ring')));
   await run(() => { const c = window.A.finds.boxes.find((b) => b.chest.id === 'falls').at, p = { x: 21.5, z: -31 }; window.put(p.x + (c.x - p.x) * 0.45, p.z + (c.z - p.z) * 0.45); }); await g.step(0.8); await g.shot('niche');
   check('the alcove behind the waterfall holds a heart', await run(() => window.A.journal.chests.has('falls') && window.A.journal.maxHealth === 10));
-  check('nothing left a chest out of reach', await run(() => window.A.finds.boxes.every((b) => b.at.y > 0.3)));
+  check('nothing left a chest out of reach', await run(() => window.A.finds.boxes.every((b) => b.chest.seal === 'sea' || b.at.y > 0.3)));
 
   // Shards
   await run(() => { for (const i of [0, 1, 2, 3]) { const s = window.A.finds.spot(i); window.put(s.x, s.z); window.game.update(1 / 30); } });

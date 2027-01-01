@@ -17,24 +17,26 @@ const el = (tag: string, cls: string, parent: HTMLElement, text = '') => {
   return n;
 };
 
-const ICONS: Record<PowerId | 'burst' | 'jump' | 'dodge' | 'lock' | 'menu' | 'map' | 'body', string> = {
+const ICONS: Record<PowerId | 'burst' | 'shape' | 'jump' | 'dodge' | 'lock' | 'menu' | 'map' | 'body', string> = {
   surge: '<path d="M12 3c3.6 4.6 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.4-6.4 6-11z"/><path d="M9 14.5a3 3 0 0 0 3 3"/>',
   gale: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7a2.5 2.5 0 1 1-2.5 2.5"/>',
   frost: '<path d="M12 2v20M3.5 7l17 10M20.5 7l-17 10M12 6l-2.5-2M12 6l2.5-2M12 18l-2.5 2M12 18l2.5 2"/>',
   bolt: '<path d="M13 2 5 13h6l-1 9 9-12h-7z"/>',
   ember: '<path d="M12 2.5c1 3.6 5.8 5.6 5.8 11.2a5.8 5.8 0 0 1-11.6 0c0-2.6 1.4-4 2.2-5.8.9 1 1.4 1.8 1.7 2.9 1.6-2 2.3-4.8 1.9-8.3z"/><path d="M12 19.5c-1.7 0-2.7-1.2-2.7-2.7 0-1.5 1.5-2.3 2.7-4 1.2 1.7 2.7 2.5 2.7 4 0 1.5-1 2.7-2.7 2.7z"/>',
   star: '<circle cx="12" cy="12" r="4.2"/><path d="M15.9 9.6c3.6-.8 6-.7 6.3.3.5 1.6-4 4.3-9.8 6-5.9 1.7-11 1.9-11.5.3-.3-1 1.4-2.5 4.4-4M19 3v3M17.5 4.5h3"/>',
-  dodge: '<path d="M13 5l7 7-7 7M6.500 8l4 4-4 4M2 10.500l1.500 1.500L2 13.500"/>',
+  stone: '<path d="M4 15.5 7 8l5-3.5 6 3 2.5 6L17 19H7z"/><path d="M7 8l5 3.5 6-4M12 11.5 10.5 19"/>',
+  shape: '<path d="M7 12.5V6.6a1.4 1.4 0 0 1 2.8 0V11M9.8 10.5V4.4a1.4 1.4 0 0 1 2.8 0v6M12.6 10.5V5.2a1.4 1.4 0 0 1 2.8 0V11.5M15.4 11V8a1.4 1.4 0 0 1 2.8 0v6.2c0 4-2.2 6.8-5.8 6.8-2.8 0-4.300-1.2-5.5-3.4L4.300 13.4a1.35 1.35 0 0 1 2.300-1.4L7 12.5"/>',
+  dodge: '<path d="M13 5l7 7-7 7M6.5 8l4 4-4 4M2 10.5l1.5 1.5L2 13.5"/>',
   burst: '<path d="M12 2v5M12 17v5M2 12h5M17 12h5M5 5l3.4 3.4M15.6 15.6 19 19M19 5l-3.4 3.4M8.4 15.6 5 19"/><circle cx="12" cy="12" r="2"/>',
   jump: '<path d="M5 13l7-7 7 7M5 20l7-7 7 7"/>',
   lock: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="12" r="2.5"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
-  body: '<path d="M12 2.5l2.4 6.6 7 .3-5.500 4.300 1.900 6.800L12 16.600l-5.800 3.900 1.900-6.800L2.600 9.400l7-.3z"/>',
+  body: '<path d="M12 2.5l2.4 6.6 7 .3-5.5 4.300 1.9 6.8L12 16.6l-5.8 3.9 1.9-6.8L2.6 9.4l7-.3z"/>',
   map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/>',
 };
 const svg = (id: keyof typeof ICONS) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>`;
 /** Where each element sits on the wheel, as the way a finger slides to reach it. */
-const PETALS: Record<PowerId, [number, number]> = { surge: [0, -1], bolt: [0.87, -0.5], ember: [0.87, 0.5], frost: [0, 1], star: [-0.87, 0.5], gale: [-0.87, -0.5] };
+const PETALS: Record<PowerId, [number, number]> = { surge: [0, -1], bolt: [0.78, -0.62], ember: [0.97, 0.22], stone: [0.43, 0.9], frost: [-0.43, 0.9], star: [-0.97, 0.22], gale: [-0.78, -0.62] };
 
 /** What the menu needs to know when it opens. */
 export interface MapView { places: Set<string>; cleared: Set<string>; x: number; z: number; facing: number; goal: { x: number; z: number } | null; canTravel: boolean; stats: [string, string][]; offer: Boon[]; held: Boon[]; owed: number; rest: string | null; shards: { x: number; z: number }[] }
@@ -110,13 +112,13 @@ export class Hud {
 
     const title = (e.title = el('div', 'title', root));
     el('h1', '', title, 'Stormkeeper');
-    el('p', '', title, 'Six elements. Four islands. Something stirring on each of them.');
+    el('p', '', title, 'Seven elements. Four islands. Something stirring on each of them.');
     this.play = this.button(title, 'Loading', 'primary', () => on.start()); this.play.disabled = true;
     this.applySettings();
   }
 
   private controls(root: HTMLElement) {
-    const e = this.e, pad = (e.pad = el('div', 'pad', root)), make = (id: string, label: string, icon: keyof typeof ICONS) => { const b = (e[id] = el('button', id, pad)); b.innerHTML = svg(icon) + (id === 'burst' || id === 'dodge' ? '<i></i>' : ''); b.setAttribute('aria-label', label); return b; };
+    const e = this.e, pad = (e.pad = el('div', 'pad', root)), make = (id: string, label: string, icon: keyof typeof ICONS) => { const b = (e[id] = el('button', id, pad)); b.innerHTML = svg(icon) + (id === 'burst' || id === 'dodge' || id === 'shape' ? '<i></i>' : ''); b.setAttribute('aria-label', label); return b; };
     /** Press and release, with any drag in between turning the view. */
     const press = (b: HTMLElement, go: (down: boolean) => void) => {
       let id = -1, x = 0, y = 0;
@@ -127,6 +129,7 @@ export class Hud {
     };
     press(make('cast', 'Hold to pour the element', 'surge'), (d) => this.input.pressCast(d));
     press(make('burst', 'Tap for a burst, hold for a great power', 'burst'), (d) => this.input.pressBurst(d));
+    press(make('shape', 'Hold to take hold of the world', 'shape'), (d) => this.input.pressShape(d));
     press(make('jump', 'Jump. Hold to glide', 'jump'), (d) => this.input.pressJump(d));
     press(make('dodge', 'Dodge', 'dodge'), (d) => { if (d) this.input.pressDodge(); });
     make('lock', 'Lock on', 'lock').addEventListener('pointerdown', (ev) => { ev.preventDefault(); this.input.pressLock(); });
@@ -171,7 +174,8 @@ export class Hud {
       const m = MOVES[id], card = el('section', `move ${id}`, pages.moves!);
       el('h3', '', card, m.name).insertAdjacentHTML('afterbegin', svg(id));
       const list = el('dl', '', card);
-      for (const [k, v] of [['Hold', m.hold], ['Burst', m.tap], ['Hold burst', m.big], ['Jump in the air', m.jump]] as const) { el('dt', '', list, k); el('dd', '', list, v); }
+      el('p', '', card, m.how);
+      for (const [k, v] of [['Hold', m.hold], ['Burst', m.tap], ['Hold burst', m.big], ['Jump in the air', m.jump], ['Open hand', m.shape]] as const) { el('dt', '', list, k); el('dd', '', list, v); }
     }
     el('p', 'note', pages.moves!, 'Dodge just as a blow lands and time slows for you. Hurt a guardian enough and it staggers. Soak a foe and lightning bites deeper. Freeze it solid and a burst will shatter it. Wind sends orbs back. Whirlwinds carry water, frost and fire.');
 
@@ -273,13 +277,14 @@ export class Hud {
     if (quiet || this.taught.has(id)) return;
     this.taught.add(id);
     const m = MOVES[id];
-    this.toast(`${m.name}|${id}|${m.hold}|${m.tap}|${m.big}`, 4.5);
+    this.toast(`${m.name}|${id}|${m.hold}|${m.tap}|${m.big}|${m.shape}`, 5);
   }
   /** A word in passing, low on the screen. */
   flash(text: string) { const f = this.e.flash!; f.textContent = text; f.classList.remove('show'); void f.offsetWidth; f.classList.add('show'); }
 
-  /** quick, big and dodge: how nearly each is ready. charge: how long burst has been held. */
-  ability(quick: number, big: number, charge: number, dodge: number) {
+  /** quick, big and dodge: how nearly each is ready. charge: how long burst has been held. grip: strength left in the open hand. */
+  ability(quick: number, big: number, charge: number, dodge: number, grip: number, holding: boolean) {
+    this.when('grip', `${grip.toFixed(2)} ${holding}`, () => { const s = this.e.shape!; s.style.setProperty('--quick', grip.toFixed(2)); s.classList.toggle('full', grip >= 1); s.classList.toggle('on', holding); });
     this.when('dodge', dodge.toFixed(2), () => { const d = this.e.dodge!; d.style.setProperty('--quick', dodge.toFixed(2)); d.classList.toggle('waiting', dodge < 1); });
     this.when('ability', `${quick.toFixed(2)} ${big.toFixed(2)} ${charge.toFixed(2)}`, () => {
       const s = this.e.burst!; s.style.setProperty('--quick', quick.toFixed(2)); s.style.setProperty('--big', big.toFixed(2)); s.style.setProperty('--charge', charge.toFixed(2));
@@ -352,8 +357,8 @@ export class Hud {
     t.classList.toggle('show', !!q); this.busy = 0;
     if (!q) return;
     // Moves of an element are shown beside the buttons that make them.
-    const [name, id, hold, tap, big] = q[0].split('|');
-    if (big) { t.replaceChildren(); el('b', id!, t, name!); for (const [cls, move] of [['hold', hold!], ['tap', tap!], ['tap held', big]] as const) { const k = el('span', '', t); k.innerHTML = cls === 'hold' ? `<i class="key hold ${id}"></i>` : `<i class="key ${cls} ${id}">${svg('burst')}</i>`; k.append(move); } } else t.textContent = q[0];
+    const [name, id, hold, tap, big, shape] = q[0].split('|');
+    if (big) { t.replaceChildren(); el('b', id!, t, name!); for (const [cls, move] of [['hold', hold!], ['tap', tap!], ['tap held', big], ['open', shape!]] as const) { const k = el('span', '', t); k.innerHTML = cls === 'hold' ? `<i class="key hold ${id}"></i>` : `<i class="key ${cls} ${id}">${svg(cls === 'open' ? 'shape' : 'burst')}</i>`; k.append(move); } } else t.textContent = q[0];
     this.busy = window.setTimeout(() => { t.classList.remove('show'); this.busy = window.setTimeout(() => this.next(), 250); }, q[1] * 1000);
   }
   /** Shown once, on a first visit. */
@@ -362,6 +367,7 @@ export class Hud {
     this.toast('Left thumb moves. Right thumb looks around.', 4.5);
     this.toast('Hold the big button to pour water. Slide on it to aim.', 5);
     this.toast('Tap the star for a quick burst. Hold it for a great power.', 5);
+    this.toast('Hold the open hand to take hold of the world. Look about to steer it, then let go.', 6);
     this.toast('Press the small drop and slide to change element. Tap it to swap back.', 5);
     this.toast('Double tap the view to look ahead. Pinch to zoom.', 5);
     this.toast('The double arrow dodges. Nothing can touch you in the middle of one.', 5);

@@ -8,7 +8,7 @@ export default async function fight({ g, check }) {
     window.ring = (foes, safe = 1e9) => { G.restart(); A.safe = safe; G.player.place(new V(10, 7, 66)); G.camera.snap(G.player.position, Math.PI / 2); return foes.map(([k, x, z]) => A.foes.spawn(k, x, z)); };
     window.foe = (i = 0) => A.foes.list.filter((f) => f.spawned)[i];
   });
-  for (const [id, n] of [['surge', 1], ['gale', 2], ['frost', 3], ['bolt', 4], ['ember', 5], ['star', 6]]) {
+  for (const [id, n] of [['surge', 1], ['gale', 2], ['frost', 3], ['bolt', 4], ['ember', 5], ['star', 6], ['stone', 7]]) {
     await run(() => { window.f = window.ring([['hexer', 2, 66]])[0]; });
     await g.page.keyboard.press(`${n}`); await g.step(0.8);
     await g.page.keyboard.down('f'); await g.step(0.7);
@@ -60,7 +60,7 @@ export default async function fight({ g, check }) {
   check('enough harm staggers a guardian', await run(() => window.n === 1 && window.f.daze > 2 && window.f.mood === 'spent'));
 
   // The great powers of fire and space, through the real keys
-  for (const [id, key, wait] of [['ember', '5', 3.2], ['star', '6', 4.9]]) {
+  for (const [id, key, wait] of [['ember', '5', 3.2], ['star', '6', 4.9], ['stone', '7', 3.2]]) {
     await run(() => { window.fs = window.ring([['hexer', -1, 65], ['hexer', -3, 68], ['hexer', -3, 62]]); window.game.adventure.foes.calm = true; }); await g.page.keyboard.press(key); await g.step(0.4);
     await g.page.keyboard.down('e'); await g.step(0.5); await g.page.keyboard.up('e'); await g.step(1.6);
     const before = await run(() => window.fs.map((f) => f.hp).join(' ')); await g.shot(`great-${id}`); await g.step(wait - 1.6);

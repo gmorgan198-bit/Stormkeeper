@@ -60,8 +60,8 @@ export class Adventure {
     powers.onHit.push((h) => this.hit(h));
 
     const { foes, finds } = this;
-    foes.wind = (p, out) => { let best = 0; for (const t of powers.whirlwinds.live()) { const k = powers.whirlwinds.flow(t, p, air); if (k > best) { best = k; out.copy(air); } } const pull = powers.hole.flow(p, air); if (pull > best) { best = pull; out.copy(air); } return best; };
-    foes.burns = (p) => g.living.fireAt(p.x, p.z) > 0.35 && p.y - terrainHeight(p.x, p.z) < 2.6;
+    foes.wind = (p, out) => { let best = 0; for (const t of powers.whirlwinds.live()) { const k = powers.whirlwinds.flow(t, p, air); if (k > best) { best = k; out.copy(air); } } const pull = powers.hole.flow(p, air); if (pull > best) { best = pull; out.copy(air); } const held = powers.shaping.flow(p, air); if (held > best) { best = held; out.copy(air); } return best; };
+    foes.burns = (p) => (g.living.fireAt(p.x, p.z) > 0.35 || g.earth.meltAt(p.x, p.z) > 0.45) && p.y - terrainHeight(p.x, p.z) < 2.6;
     foes.live = (p) => g.living.charged(p.x, p.z) || terrainHeight(p.x, p.z) < 0;
     foes.smite = (at) => { powers.lightning.smite(at); g.audio?.play('zap', at); };
     foes.strike = (n, from) => this.hurt(n, from);
@@ -256,6 +256,11 @@ export class Adventure {
     foes.update(dt);
     finds.update(dt, this.clock, p, journal);
     this.chests(p);
+    for (const b of this.finds.boxes) {
+      const { id, seal } = b.chest;
+      if (journal.solved.has(id) || (seal !== 'sea' && seal !== 'stone') || p.distanceTo(b.at) > 45) continue;
+      if (seal === 'sea' ? g.waves.sample(b.at.x, b.at.z).y < b.at.y + 1 : g.earth.offset(b.at.x, b.at.z) < -1.1) this.solve(id, b.at);
+    }
     if (!journal.solved.has('tide') && g.living.iceAt(g.landmarks.buoy.position.x, g.landmarks.buoy.position.z) > 0.45 && p.distanceTo(g.landmarks.buoy.position) < 40) this.solve('tide', g.landmarks.buoy.position);
     const { lit } = g.landmarks;
     lit.ring = +journal.solved.has('ring'); lit.turbine = +journal.solved.has('turbine'); lit.lamp = +journal.solved.has('lamp'); lit.tide = +journal.solved.has('tide');

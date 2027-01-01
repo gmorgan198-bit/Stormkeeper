@@ -16,7 +16,7 @@ html, body {
 #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #ui { position: fixed; inset: 0; pointer-events: none; --el: #63bcff; --size: 1; --fit: 1; transition: --el 0.3s; }
 #ui button, #ui .sheet, #ui .title { pointer-events: auto; }
-#ui[data-element='gale'], .gale { --el: #a6f0c2; } #ui[data-element='frost'], .frost { --el: #bdeeff; } #ui[data-element='bolt'], .bolt { --el: #ffdd66; } .surge { --el: #63bcff; } #ui[data-element='ember'], .ember { --el: #ff9450; } #ui[data-element='star'], .star { --el: #c3a2ff; }
+#ui[data-element='gale'], .gale { --el: #a6f0c2; } #ui[data-element='frost'], .frost { --el: #bdeeff; } #ui[data-element='bolt'], .bolt { --el: #ffdd66; } .surge { --el: #63bcff; } #ui[data-element='ember'], .ember { --el: #ff9450; } #ui[data-element='star'], .star { --el: #c3a2ff; } #ui[data-element='stone'], .stone { --el: #d9b183; }
 button { font: inherit; color: inherit; touch-action: manipulation; }
 svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -48,6 +48,13 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .pad > .dodge { --quick: 1; right: 162px; bottom: 74px; width: 60px; height: 60px; }
 .dodge svg { width: 26px; height: 26px; } .dodge.waiting svg { opacity: 0.5; }
 .pad > .burst { --quick: 1; --big: 1; --charge: 0; right: 88px; bottom: 86px; width: 68px; height: 68px; color: var(--el); }
+/* The open hand: its rim is the strength left in it. */
+.pad > .shape { --quick: 1; right: 78px; bottom: 166px; width: 62px; height: 62px; color: var(--el); }
+.shape svg { width: 29px; height: 29px; }
+.shape::before { content: ''; position: absolute; inset: -4px; border-radius: 50%; background: conic-gradient(var(--el) calc(var(--quick) * 360deg), rgba(241, 247, 245, 0.16) 0); mask: radial-gradient(closest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px)); opacity: 0.9; }
+.shape.full::before { opacity: 0.5; }
+.shape i { display: none; }
+.pad > .shape.on { background: color-mix(in srgb, var(--el) 32%, rgba(9, 24, 44, 0.8)); box-shadow: 0 0 30px var(--el); }
 .burst svg { width: 30px; height: 30px; }
 /* The rim shows the great power filling; the face shows the quick one. */
 .burst::before { content: ''; position: absolute; inset: -4px; border-radius: 50%; background: conic-gradient(var(--el) calc(var(--big) * 360deg), rgba(241, 247, 245, 0.16) 0); mask: radial-gradient(closest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px)); opacity: 0.55; }
@@ -63,11 +70,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .wheel { position: absolute; right: 112px; bottom: 120px; width: 0; height: 0; visibility: hidden; transition: visibility 0.14s; }
 .wheel::before { content: ''; position: absolute; inset: -142px; border-radius: 50%; background: radial-gradient(closest-side, rgba(7, 19, 36, 0.78) 70%, transparent); opacity: 0; transition: opacity 0.14s; }
 .wheel.open { visibility: visible; z-index: 2; } .wheel.open::before { opacity: 1; }
-.petal { position: absolute; left: -34px; top: -34px; width: 68px; height: 68px; padding: 0; border-radius: 50%; border: 0; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--el) 50%, transparent); background: color-mix(in srgb, var(--el) 14%, rgba(9, 24, 44, 0.94)); color: var(--el); display: grid; place-content: center; justify-items: center; gap: 1px; transform: scale(0.3); opacity: 0; transition: transform 0.2s var(--snap), opacity 0.1s, background 0.1s; }
-.wheel.open .petal { transform: translate(calc(var(--x) * 84px), calc(var(--y) * 84px)); opacity: 1; }
+.petal { position: absolute; left: -33px; top: -33px; width: 66px; height: 66px; padding: 0; border-radius: 50%; border: 0; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--el) 50%, transparent); background: color-mix(in srgb, var(--el) 14%, rgba(9, 24, 44, 0.94)); color: var(--el); display: grid; place-content: center; justify-items: center; gap: 1px; transform: scale(0.3); opacity: 0; transition: transform 0.2s var(--snap), opacity 0.1s, background 0.1s; }
+.wheel.open .petal { transform: translate(calc(var(--x) * 88px), calc(var(--y) * 88px)); opacity: 1; }
 .petal svg { width: 27px; height: 27px; } .petal b { font-size: 11px; line-height: 1.1; }
 .petal.on { box-shadow: inset 0 0 0 3.5px var(--el); }
-.wheel.open .petal.over { background: var(--el); color: #082036; transform: translate(calc(var(--x) * 90px), calc(var(--y) * 90px)) scale(1.14); }
+.wheel.open .petal.over { background: var(--el); color: #082036; transform: translate(calc(var(--x) * 94px), calc(var(--y) * 94px)) scale(1.14); }
 
 /* Top left */
 .vitals { position: absolute; left: calc(14px + var(--l)); top: calc(12px + var(--t)); display: none; }
@@ -162,7 +169,7 @@ dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; }
 .offers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 14px; border: 0; border-radius: 18px; text-align: center; background: linear-gradient(color-mix(in srgb, var(--el, var(--gold)) 24%, #16305a), #10254a); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--el, var(--gold)) 55%, transparent); transition: transform 0.22s var(--snap); } .card:active { transform: scale(0.97); }
 .card svg { width: 38px; height: 38px; color: var(--el, var(--gold)); } .card b { font: 400 21px/1.1 var(--name); } .card span { font-size: 14px; line-height: 1.35; opacity: 0.88; }
-.held { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; margin-top: 16px; } .boon { display: flex; gap: 10px; font-size: 14px; line-height: 1.35; } .boon svg { flex: none; width: 22px; height: 22px; color: var(--el, var(--gold)); } .boon p { margin: 0; } .boon b { color: var(--el, var(--gold)); }
+.held:not(.key) { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; margin-top: 16px; } .boon { display: flex; gap: 10px; font-size: 14px; line-height: 1.35; } .boon svg { flex: none; width: 22px; height: 22px; color: var(--el, var(--gold)); } .boon p { margin: 0; } .boon b { color: var(--el, var(--gold)); }
 .card.body, .boon.body { --el: var(--gold); }
 .glint { width: 6px; height: 6px; margin: -3px; rotate: 45deg; background: #8ff4ec; box-shadow: 0 0 2px #04101f; }
 .page.moves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 26px; align-content: start; }
@@ -188,7 +195,7 @@ dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; }
   .top { top: calc(84px + var(--t)); max-width: calc(100vw - 32px); } .boss { width: calc(100vw - 60px); }
   .banner { top: 29%; }
   .page.map { flex-direction: column; overflow: auto; } .chart { width: 100%; max-width: none; height: auto; } .side { overflow: visible; }
-  .page.moves, .page.options, .offers, .held { grid-template-columns: 1fr; } .card { padding: 12px; } .tabs { gap: 0; } .toast:has(b) { flex-wrap: wrap; justify-content: center; gap: 6px 12px; white-space: normal; }
+  .page.moves, .page.options, .offers, .held:not(.key) { grid-template-columns: 1fr; } .card { padding: 12px; } .tabs { gap: 0; } .toast:has(b) { flex-wrap: wrap; justify-content: center; gap: 6px 12px; white-space: normal; }
   .tab { padding: 0 8px; font-size: 14px; } .head { gap: 4px; } .head .btn { padding: 0 12px; font-size: 14px; }
 }
 /* Small phones, short screens, and tablets */

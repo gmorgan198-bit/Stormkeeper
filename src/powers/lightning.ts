@@ -163,6 +163,9 @@ export class Lightning {
     });
   }
 
+  /** The ground here takes a real scar, so none needs to be painted on. */
+  scars: (x: number, z: number) => boolean = () => false;
+
   /** target may keep moving until the stroke lands. */
   call(hand: () => Vector3, target: Vector3, onStrike: (at: Vector3, first: boolean) => void) {
     if (this.storms.length > 2) this.storms.shift();
@@ -209,7 +212,7 @@ export class Lightning {
       if (s.wet) water.shock(at.x, at.z, 19);
       else {
         const m = this.scorch.reduce((a, b) => (a.age > b.age ? a : b)), g = terrainHeight(at.x, at.z);
-        if (at.y - g < 5 && g > 0) {
+        if (at.y - g < 5 && g > 0 && !this.scars(at.x, at.z)) {
           const p = m.mesh.geometry.attributes.position!;
           for (let i = 0; i < p.count; i++) p.setY(i, terrainHeight(at.x + p.getX(i), at.z + p.getZ(i)) - g + 0.06);
           p.needsUpdate = true;

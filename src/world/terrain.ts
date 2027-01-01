@@ -1,11 +1,12 @@
 import {
   BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh,
-  MeshLambertMaterial, Quaternion, Scene, Vector3, type Texture,
+  MeshLambertMaterial, PlaneGeometry, Quaternion, Scene, Vector3, type Texture,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { fbm, lerp, rng, smoothstep } from '../core/math';
-import { RAPIER, type Physics } from '../physics';
-import { CINDER, HOLLOW, ISLES, MAIN, PINES, SPAN, STORM, TIDE, gridAt, gridX, heatAt, openGround, pathAt, terrainHeight, terrainNormalY, type Isle } from './layout';
+import { clamp, fbm, lerp, rng, smoothstep } from '../core/math';
+import { RAPIER, groups, type Actor, type Physics } from '../physics';
+import { GROUND_GLSL, type Bounds, type Earth } from './earth';
+import { CELL, CINDER, HOLLOW, MAIN, PINES, SEA_FLOOR, SPAN, STORM, TIDE, gridX, heatAt, heights, natural, naturalHeight, openGround, pathAt, terrainHeight, terrainNormalY, type Isle } from './layout';
 import { LIVING_GLSL } from './living';
 import { env } from './sky';
 
@@ -31,35 +32,78 @@ export function colorAt(x: number, y: number, z: number, ny: number, out: Color)
 }
 const tmpC = new Color();
 
-/** Takes its points straight from the height grid, so that whatever reads heights agrees with what is drawn and stood on. */
-function isleGeometry(isle: Isle) {
-  const half = isle.r + 24, lo = (c: number) => Math.max(0, gridAt(c - half)), hi = (c: number) => Math.min(SPAN, gridAt(c + half));
-  const i0 = lo(isle.x), j0 = lo(isle.z), w = hi(isle.x) - i0, n = hi(isle.z) - j0;
-  const pos: number[] = [], col: number[] = [], uv: number[] = [], way: number[] = [], idx: number[] = [], known = new Map<number, number>(), c = new Color();
-  const point = (i: number, j: number) => {
-    const key = j * (w + 1) + i, had = known.get(key);
-    if (had !== undefined) return had;
-    const x = gridX(i0 + i), z = gridX(j0 + j), y = terrainHeight(x, z), at = pos.length / 3;
-    pos.push(x, y, z); uv.push(x * 0.13, z * 0.13); way.push(isle === CINDER ? pathAt(x, z) || -heatAt(x, z) : pathAt(x, z));
-    colorAt(x, y, z, terrainNormalY(x, z), c); col.push(c.r, c.g, c.b);
-    known.set(key, at);
-    return at;
-  };
-  for (let j = 0; j < n; j++) for (let i = 0; i < w; i++) {
-    const x = gridX(i0 + i), z = gridX(j0 + j);
-    // Each island draws its own ground only.
-    if (isle !== CINDER && Math.hypot(x - CINDER.x, z - CINDER.z) < 64) continue;
-    // The deep sea floor is never seen.
-    if (Math.max(terrainHeight(x, z), terrainHeight(x + 2, z + 2), terrainHeight(x + 2, z), terrainHeight(x, z + 2)) < -8.5) continue;
-    const a = point(i, j), b = point(i + 1, j), d = point(i, j + 1), e = point(i + 1, j + 1);
-    // Alternating diagonals avoid a visible grain across slopes.
-    if ((i + j) & 1) idx.push(a, d, b, b, d, e); else idx.push(a, d, e, a, e, b);
+const W = SPAN + 1, SIDE = 40, TILES = SPAN / SIDE, DEEP = -8.5, FLAT = SEA_FLOOR + 0.05;
+/** Colour and path of each grid point, worked out when first needed. */
+const tint = new Float32Array(W * W * 3), way = new Float32Array(W * W), known = new Uint8Array(W * W), shade = new Color();
+function know(k: number) {
+  known[k] = 1;
+  const i = k % W, j = (k - i) / W, x = gridX(i), z = gridX(j), nx = naturalHeight(x - 0.625, z) - naturalHeight(x + 0.625, z), nz = naturalHeight(x, z - 0.625) - naturalHeight(x, z + 0.625);
+  colorAt(x, natural[k]!, z, 1.25 / Math.hypot(1.25, nx, nz), shade); tint.set([shade.r, shade.g, shade.b], k * 3);
+  way[k] = Math.hypot(x - CINDER.x, z - CINDER.z) < 64 ? pathAt(x, z) || -heatAt(x, z) : pathAt(x, z);
+}
+
+/** One square of land: drawn, stood on, and rebuilt when the ground beneath it moves. Takes its points straight from the height grid. */
+class Tile {
+  private mesh: Mesh | null = null;
+  private collider: RAPIER.Collider | null = null;
+  private old: RAPIER.Collider | null = null;
+  constructor(private i0: number, private j0: number, private scene: Scene, private physics: Physics, private material: MeshLambertMaterial) { if (this.solid()) { this.build(); this.firm(); } }
+
+  /** Triangles down to where water hides them, and down to the flat floor. */
+  private near = 0;
+  private all = 0;
+  private cell(k: number, above: number) { return Math.max(heights[k]!, heights[k + 1]!, heights[k + W]!, heights[k + W + 1]!) > above; }
+  private solid() { for (let j = 0; j < SIDE; j++) for (let i = 0; i < SIDE; i++) if (this.cell((this.j0 + j) * W + this.i0 + i, FLAT)) return true; return false; }
+
+  build() {
+    if (!this.mesh) {
+      if (!this.solid()) return;
+      const g = new BufferGeometry(), n = (SIDE + 1) ** 2, add = (name: string, size: number) => g.setAttribute(name, new BufferAttribute(new Float32Array(n * size), size));
+      add('position', 3); add('normal', 3); add('color', 3); add('uv', 2); add('aWay', 1); g.setIndex(new BufferAttribute(new Uint16Array(SIDE * SIDE * 6), 1));
+      const col = g.attributes.color!.array as Float32Array, uv = g.attributes.uv!.array as Float32Array, ways = g.attributes.aWay!.array as Float32Array;
+      for (let j = 0, q = 0; j <= SIDE; j++) for (let i = 0; i <= SIDE; i++, q++) {
+        const k = (this.j0 + j) * W + this.i0 + i;
+        if (!known[k]) know(k);
+        col[q * 3] = tint[k * 3]!; col[q * 3 + 1] = tint[k * 3 + 1]!; col[q * 3 + 2] = tint[k * 3 + 2]!; ways[q] = way[k]!; uv[q * 2] = gridX(this.i0 + i) * 0.13; uv[q * 2 + 1] = gridX(this.j0 + j) * 0.13;
+      }
+      this.mesh = new Mesh(g, this.material); this.mesh.receiveShadow = true; this.mesh.matrixAutoUpdate = false; this.scene.add(this.mesh);
+    }
+    const g = this.mesh.geometry, pos = g.attributes.position!.array as Float32Array, nor = g.attributes.normal!.array as Float32Array, idx = g.index!.array as Uint16Array;
+    for (let j = 0, q = 0; j <= SIDE; j++) for (let i = 0; i <= SIDE; i++, q++) {
+      const gi = this.i0 + i, gj = this.j0 + j, k = gj * W + gi, y = heights[k]!;
+      pos[q * 3] = gridX(gi); pos[q * 3 + 1] = y; pos[q * 3 + 2] = gridX(gj);
+      const nx = heights[gi > 0 ? k - 1 : k]! - heights[gi < SPAN ? k + 1 : k]!, nz = heights[gj > 0 ? k - W : k]! - heights[gj < SPAN ? k + W : k]!, l = 1 / Math.hypot(nx, 2 * CELL, nz);
+      nor[q * 3] = nx * l; nor[q * 3 + 1] = 2 * CELL * l; nor[q * 3 + 2] = nz * l;
+    }
+    let n = 0;
+    // What lies deep comes last in the list, so that it can be left out.
+    for (const deep of [false, true]) {
+    for (let j = 0; j < SIDE; j++) for (let i = 0; i < SIDE; i++) {
+      const gi = this.i0 + i, gj = this.j0 + j, k = gj * W + gi, q = j * (SIDE + 1) + i;
+      if (!this.cell(k, FLAT) || this.cell(k, DEEP) === deep) continue;
+      const a = q, b = q + 1, d = q + SIDE + 1, e = d + 1;
+      // Alternating diagonals avoid a visible grain across slopes.
+      if ((gi + gj) & 1) { idx[n++] = a; idx[n++] = d; idx[n++] = b; idx[n++] = b; idx[n++] = d; idx[n++] = e; } else { idx[n++] = a; idx[n++] = d; idx[n++] = e; idx[n++] = a; idx[n++] = e; idx[n++] = b; }
+    }
+    if (!deep) this.near = n;
+    }
+    this.all = n;
+    g.attributes.position!.needsUpdate = g.attributes.normal!.needsUpdate = g.index!.needsUpdate = true;
+    g.computeBoundingSphere(); this.show(this.bare);
   }
-  const g = new BufferGeometry(), add = (name: string, v: number[], size: number) => g.setAttribute(name, new BufferAttribute(new Float32Array(v), size));
-  add('position', pos, 3); add('color', col, 3); add('uv', uv, 2); add('aWay', way, 1);
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
+  /** Makes what is drawn solid. Costs more than drawing it, so moving ground does this less often. */
+  firm() {
+    if (!this.mesh) return;
+    const g = this.mesh.geometry, pos = g.attributes.position!.array as Float32Array, idx = g.index!.array as Uint16Array, n = this.all;
+    // Queries only see a new collider after the next step, so the last one stays until then.
+    if (this.old) this.physics.world.removeCollider(this.old, false);
+    this.old = this.collider;
+    this.collider = n ? this.physics.fixed(RAPIER.ColliderDesc.trimesh(pos.slice(), new Uint32Array(idx.subarray(0, n)), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES), 'terrain', 0.9) : null;
+  }
+  private bare = false;
+  /** bare: the sea has been moved aside, so its floor may show. */
+  show(bare: boolean) { this.bare = bare; if (!this.mesh) return; const n = bare ? this.all : this.near; this.mesh.geometry.setDrawRange(0, n); this.mesh.visible = n > 0; }
+  settle() { if (this.old) { this.physics.world.removeCollider(this.old, false); this.old = null; } }
 }
 
 export function paint(g: BufferGeometry, color: (x: number, y: number, z: number) => Color) {
@@ -111,13 +155,14 @@ function pineGeometry() {
   return mergeGeometries(parts)!;
 }
 
-function sway(m: MeshLambertMaterial, amount: number, power: number) {
+/** rooted: stands on ground that may move. */
+function sway(m: MeshLambertMaterial, amount: number, power: number, rooted = true) {
   m.onBeforeCompile = (s) => {
     // Both sides of a leaf take the same light; flipped normals would turn half of them black.
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
-    s.uniforms.uTime = env.uTime; s.uniforms.uStorm = env.uStorm; s.uniforms.uWhirl = env.uWhirl; s.uniforms.uLiving = env.uLiving;
+    s.uniforms.uTime = env.uTime; s.uniforms.uStorm = env.uStorm; s.uniforms.uWhirl = env.uWhirl; s.uniforms.uLiving = env.uLiving; s.uniforms.uGround = env.uGround;
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uStorm; uniform vec4 uWhirl[2];' + LIVING_GLSL)
+      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uStorm; uniform vec4 uWhirl[2];' + LIVING_GLSL + GROUND_GLSL)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
         vec3 base = instanceMatrix[3].xyz;
@@ -144,6 +189,9 @@ function sway(m: MeshLambertMaterial, amount: number, power: number) {
             transformed += turned * ${(amount * 6).toFixed(3)} * pow(max(position.y, 0.0), ${power.toFixed(1)});
           }
         }
+        ${rooted ? `vec4 land = groundAt(base.xz);
+        ${amount > 0.1 ? 'transformed *= 1.0 - smoothstep(0.22, 0.6, land.g);' : ''}
+        transformed.y += land.r / max(length(instanceMatrix[1].xyz), 0.001);` : ''}
         #endif`);
   };
   return m;
@@ -153,11 +201,11 @@ function sway(m: MeshLambertMaterial, amount: number, power: number) {
 function ground(grain: Texture, ferns: Texture) {
   const m = new MeshLambertMaterial({ vertexColors: true, map: grain });
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uLiving: env.uLiving, uTime: env.uTime, uStorm: env.uStorm, uNoise: env.uNoise, uFerns: { value: ferns } });
+    Object.assign(s.uniforms, { uLiving: env.uLiving, uGround: env.uGround, uBare: env.uBare, uTime: env.uTime, uStorm: env.uStorm, uNoise: env.uNoise, uFerns: { value: ferns } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aWay; varying vec3 vLand; varying vec2 vWay;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWay = vec2(aWay, normal.y); vLand = (modelMatrix * vec4(position, 1.0)).xyz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-        varying vec3 vLand; varying vec2 vWay; uniform float uTime; uniform float uStorm; uniform sampler2D uNoise; uniform sampler2D uFerns; vec3 ember; ${LIVING_GLSL}`)
+        varying vec3 vLand; varying vec2 vWay; uniform float uTime; uniform float uBare; uniform float uStorm; uniform sampler2D uNoise; uniform sampler2D uFerns; vec3 ember; ${LIVING_GLSL}${GROUND_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         ember = vec3(0.0);
         {
@@ -183,6 +231,40 @@ function ground(grain: Texture, ferns: Texture) {
           }
           // Rock beside lava glows through its cracks.
           if (vWay.x < 0.0) { float hot = -vWay.x; vec2 side = vec2(vLand.x - vLand.z + soft.a * 2.0, vLand.y * 1.5 + vLand.x * 0.4); float seam = smoothstep(mix(0.06, 0.035, steep), 0.0, abs(mix(soft.a * 0.6 + fine.a * 0.4, texture2D(uNoise, side * 0.05).a * 0.6 + texture2D(uNoise, side * 0.17).a * 0.4, steep) - 0.5)); ember += vec3(1.5, 0.26, 0.03) * hot * hot * mix(1.0, 0.7 * hot, steep) * (0.08 + seam * 1.1) * (1.0 - 0.9 * livingAt(vLand.xz).r); }
+          // The sea floor, seen when the water has been sent away: wet rippled sand, pebbles, weed, shells, and light that still plays on it.
+          float sunk = smoothstep(-1.9, -3.6, vLand.y) * uBare;
+          if (sunk > 0.0) {
+            float ripple = sin(vLand.x * 1.1 + vLand.z * 5.2 + soft.a * 13.0 + fine.a * 3.0), weedy = smoothstep(0.56, 0.68, soft.a + (fine.a - 0.5) * 0.35), pebble = texture2D(uNoise, vLand.xz * 0.61).a;
+            vec3 bed = mix(vec3(0.34, 0.33, 0.25), vec3(0.60, 0.55, 0.40), 0.5 + 0.28 * ripple + (fine.a - 0.5) * 0.7);
+            bed = mix(bed, mix(vec3(0.16, 0.19, 0.20), vec3(0.40, 0.41, 0.39), fine.a), smoothstep(0.60, 0.66, pebble) * 0.85);
+            bed = mix(bed, mix(vec3(0.05, 0.15, 0.11), vec3(0.14, 0.33, 0.17), smoothstep(0.35, 0.65, pebble)), weedy * 0.85);
+            vec2 cell = vLand.xz * 0.55, id = floor(cell), h = fract(sin(vec2(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)))) * 43758.5), q = cell - id - 0.25 - h * 0.5;
+            float turn = atan(q.y, q.x), shell = 1.0 - smoothstep(0.85, 1.0, length(q) / (0.055 + 0.055 * (0.5 + 0.5 * cos(turn * 5.0 + h.x * 6.28))));
+            if (h.y > 0.62) bed = mix(bed, h.x > 0.5 ? vec3(0.92, 0.42, 0.24) : vec3(0.93, 0.86, 0.78), shell);
+            float play = texture2D(uNoise, vLand.xz * 0.16 + uTime * 0.018).a - texture2D(uNoise, vLand.zx * 0.19 - uTime * 0.021).a;
+            bed += vec3(0.10, 0.19, 0.17) * smoothstep(0.045, 0.0, abs(play));
+            diffuseColor.rgb = mix(diffuseColor.rgb, bed * mix(1.0, 0.72, smoothstep(-5.0, -14.0, vLand.y)), sunk);
+          }
+          // Torn ground: dark topsoil, then clay, then stone the deeper it goes, with clods and pebbles in it.
+          vec4 dug = groundAt(vLand.xz + (fine.rg - 0.5) * 0.9);
+          if (dug.g + dug.b > 0.01) {
+            float torn = smoothstep(0.16, 0.42, dug.g + (soft.a - 0.5) * 0.35 + (fine.a - 0.5) * 0.3), down = max(0.0, -dug.r) + (fine.a - 0.5) * 0.9 + (soft.a - 0.5) * 0.7;
+            vec2 side = mix(vLand.xz * 0.5, vec2(vLand.x + vLand.z, vLand.y * 2.0) * 0.5, steep); float clod = texture2D(uNoise, side * 0.9).a, grit = texture2D(uNoise, side * 2.3 + 0.4).a;
+            vec3 loam = mix(vec3(0.13, 0.082, 0.05), vec3(0.27, 0.175, 0.10), clod), clay = mix(vec3(0.42, 0.24, 0.12), vec3(0.58, 0.36, 0.19), clod), stone = mix(vec3(0.22, 0.215, 0.215), vec3(0.43, 0.41, 0.385), clod);
+            vec3 raw = mix(mix(loam, clay, smoothstep(0.75, 1.15, down)), stone, smoothstep(2.1, 2.7, down));
+            raw = mix(raw, vec3(0.52, 0.47, 0.40), smoothstep(0.66, 0.72, grit) * 0.7) * (0.66 + 0.6 * smoothstep(0.3, 0.6, grit));
+            raw *= 1.0 - 0.34 * smoothstep(0.5, 3.5, -dug.r);
+            // Under the sea it is pale sand and dark rock instead.
+            raw = mix(raw, mix(vec3(0.30, 0.33, 0.30), vec3(0.62, 0.58, 0.45), clod), smoothstep(0.3, -1.0, vLand.y) * 0.75);
+            diffuseColor.rgb = mix(diffuseColor.rgb, raw, torn);
+            // Molten: plates of crust drift on it, widening as it cools.
+            if (dug.b > 0.01) {
+              float flow = uTime * 0.035, a = texture2D(uNoise, vLand.xz * 0.11 + vec2(flow, -flow * 0.6)).a, b = texture2D(uNoise, vLand.xz * 0.27 - vec2(flow * 0.7, flow)).a, plate = a * 0.62 + b * 0.38;
+              float hot = smoothstep(0.02, 0.5, dug.b + (fine.a - 0.5) * 0.3), open = smoothstep(0.30 + 0.36 * (1.0 - dug.b), 0.62 + 0.25 * (1.0 - dug.b), plate), seam = smoothstep(0.05, 0.0, abs(plate - 0.5));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.035, 0.036) + 0.06 * fine.a, hot);
+              ember += (mix(vec3(0.9, 0.10, 0.0), vec3(3.0, 1.25, 0.25), smoothstep(0.1, 0.9, open * dug.b)) * open * (0.35 + 1.1 * dug.b) + vec3(1.9, 0.42, 0.04) * seam * smoothstep(0.0, 0.3, dug.b)) * hot;
+            }
+          }
           vec4 living = livingAt(vLand.xz + (soft.rg - 0.5) * 2.2);
           if (living.r + living.g + living.b + living.a > 0.004) {
             float wet = smoothstep(0.05, 0.6, living.g), pool = smoothstep(0.55, 0.9, living.g + (soft.a - 0.5) * 0.9) * smoothstep(0.90, 0.99, normalize(cross(dFdx(vLand), dFdy(vLand))).y);
@@ -210,9 +292,8 @@ function ground(grain: Texture, ferns: Texture) {
   return m;
 }
 
-/** Island meshes, their colliders and the plants and rocks on them. */
 /** Leaves between the eye and whoever it follows thin out, so that a tree never hides you. */
-function clearing(m: MeshLambertMaterial) {
+function clearing(m: MeshLambertMaterial, kind: string) {
   const inner = m.onBeforeCompile;
   m.onBeforeCompile = (s, r) => {
     inner(s, r);
@@ -224,28 +305,106 @@ function clearing(m: MeshLambertMaterial) {
       vec2 cell = mod(gl_FragCoord.xy, 4.0);
       if (thin * 1.02 > fract(dot(floor(cell), vec2(0.4375, 0.8125)) + 0.03)) discard;`);
   };
-  m.customProgramCacheKey = () => 'clearing';
+  m.customProgramCacheKey = () => `clearing ${kind}`;
   return m;
 }
+
+interface Tree { kind: number; i: number; at: Vector3; scale: Vector3; turn: Quaternion; collider: RAPIER.Collider; loose: Actor | null; slot: number; age: number }
+const LOOSE = 6;
 
 export class Terrain {
   private grass!: InstancedMesh;
   private grassMax = 6400;
+  private tiles: Tile[] = [];
+  private stale = new Set<Tile>();
+  private built = new Set<Tile>();
+  private soft = new Set<Tile>();
+  private stepped = -1;
+  private spent = 0;
+  private clock = 0;
+  private floor: Mesh;
+  private trees: Tree[] = [];
+  private woods: { fixed: InstancedMesh; loose: InstancedMesh }[] = [];
+  private rocks!: { mesh: InstancedMesh; spots: Vector3[]; sizes: number[]; colliders: RAPIER.Collider[] };
+  /** A tree came out of the ground. */
+  onUproot: (at: Vector3) => void = () => {};
 
-  constructor(private scene: Scene, private physics: Physics, grain: Texture, ferns: Texture) {
+  constructor(private scene: Scene, private physics: Physics, private earth: Earth, grain: Texture, ferns: Texture) {
     const material = ground(grain, ferns);
-    for (const isle of ISLES) {
-      const g = isleGeometry(isle);
-      const mesh = new Mesh(g, material);
-      mesh.receiveShadow = true;
-      mesh.matrixAutoUpdate = false;
-      scene.add(mesh);
-      physics.fixed(RAPIER.ColliderDesc.trimesh(
-        g.attributes.position!.array as Float32Array, new Uint32Array(g.index!.array), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
-      ), 'terrain', 0.9);
-    }
+    for (let j = 0; j < TILES; j++) for (let i = 0; i < TILES; i++) this.tiles.push(new Tile(i * SIDE, j * SIDE, scene, physics, material));
+    // Beyond the slopes the floor is flat, and one sheet will do.
+    const sheet = new PlaneGeometry(700, 700).rotateX(-Math.PI / 2).translate(0, SEA_FLOOR - 0.04, 0), color = colorAt(0, SEA_FLOOR, 130, 1, new Color()); paint(sheet, () => color);
+    sheet.setAttribute('aWay', new BufferAttribute(new Float32Array(4), 1)); const uv = sheet.attributes.uv!; for (let i = 0; i < 4; i++) uv.setXY(i, sheet.attributes.position!.getX(i) * 0.13, sheet.attributes.position!.getZ(i) * 0.13);
+    this.floor = new Mesh(sheet, material); this.floor.receiveShadow = true; this.floor.visible = false; scene.add(this.floor);
+    physics.fixed(RAPIER.ColliderDesc.cuboid(350, 1, 350).setTranslation(0, SEA_FLOOR - 1.04, 0), 'terrain', 0.9);
     this.plants(grain);
+    earth.onShape.push((b) => this.moved(b));
   }
+
+  private moved(b: Bounds) {
+    // A point's slope depends on its neighbours, so go one further out.
+    const t = (n: number) => clamp(Math.floor(n / SIDE), 0, TILES - 1);
+    for (let j = t(b.j0 - 2); j <= t(b.j1 + 1); j++) for (let i = t(b.i0 - 2); i <= t(b.i1 + 1); i++) this.stale.add(this.tiles[j * TILES + i]!);
+    const x0 = gridX(b.i0), x1 = gridX(b.i1), z0 = gridX(b.j0), z1 = gridX(b.j1), inside = (p: Vector3) => p.x >= x0 && p.x <= x1 && p.z >= z0 && p.z <= z1;
+    for (const tree of this.trees) if (!tree.loose && inside(tree.at) && this.earth.soilAt(tree.at.x, tree.at.z) > 0.4 && Math.abs(this.earth.offset(tree.at.x, tree.at.z)) > 0.6) this.uproot(tree);
+    const r = this.rocks; let any = false;
+    r.spots.forEach((p, i) => { if (!inside(p)) return; any = true; const y = terrainHeight(p.x, p.z); r.mesh.getMatrixAt(i, m4); m4.elements[13] = y - 0.1; r.mesh.setMatrixAt(i, m4); r.colliders[i]!.setTranslation({ x: p.x, y: y - 0.1, z: p.z }); });
+    if (any) r.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Roots and all: from here on it is a loose thing like any other. */
+  private uproot(t: Tree) {
+    const held = this.trees.filter((o) => o.loose && o.kind === t.kind);
+    if (held.length >= LOOSE) this.retire(held.reduce((a, b) => (a.age > b.age ? a : b)));
+    t.slot = [...Array(LOOSE).keys()].find((n) => !this.trees.some((o) => o.loose && o.kind === t.kind && o.slot === n)) ?? 0;
+    t.age = 0; t.collider.setEnabled(false);
+    const tall = t.scale.y * 2.4, a = Math.random() * 6.28;
+    const body = this.physics.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(t.at.x, Math.max(t.at.y, terrainHeight(t.at.x, t.at.z)) + tall + 0.3, t.at.z).setRotation(t.turn).setLinvel(Math.cos(a) * 4.5, 4.5, Math.sin(a) * 4.5).setAngvel({ x: Math.sin(a) * 1.1, y: 0, z: -Math.cos(a) * 1.1 }).setAngularDamping(0.7).setLinearDamping(0.1));
+    this.physics.world.createCollider(RAPIER.ColliderDesc.capsule(tall * 0.8, 0.34).setDensity(0.5).setFriction(0.9).setCollisionGroups(groups('debris')), body);
+    t.loose = this.physics.addActor(body, { floats: [new Vector3(0, tall * 0.7, 0), new Vector3(0, -tall * 0.7, 0)], buoyancy: 1.7, draft: 0.7 });
+    this.woods[t.kind]!.fixed.setMatrixAt(t.i, GONE); this.woods[t.kind]!.fixed.instanceMatrix.needsUpdate = true;
+    this.onUproot(t.at);
+  }
+  private retire(t: Tree) {
+    if (t.loose) { this.physics.removeActor(t.loose); t.loose = null; this.woods[t.kind]!.loose.setMatrixAt(t.slot, GONE); this.woods[t.kind]!.loose.instanceMatrix.needsUpdate = true; }
+    t.age = -2.5;
+  }
+
+  /** Rebuilds what has moved, a few times a second while it is still moving. */
+  /** bare: part of the sea is out of its bed. */
+  update(dt: number, bare = false) {
+    env.uBare.value = clamp(env.uBare.value + (bare ? dt : -dt) * 2.2, 0, 1);
+    if (bare !== this.floor.visible) { this.floor.visible = bare; for (const t of this.tiles) t.show(bare); }
+    // A frame may pass without a step, so wait until there has been one.
+    this.spent += dt;
+    if (this.physics.time === this.stepped) return;
+    dt = this.spent; this.spent = 0; this.stepped = this.physics.time;
+    for (const t of this.built) t.settle();
+    this.built.clear();
+    if ((this.clock -= dt) <= 0 && this.stale.size) { this.clock = 1 / 24; for (const t of this.stale) { t.build(); this.soft.delete(t); this.soft.add(t); } this.stale.clear(); }
+    // One in a step, turn about.
+    else for (const t of this.soft) { t.firm(); this.soft.delete(t); this.built.add(t); break; }
+    for (const t of this.trees) {
+      const wood = this.woods[t.kind]!;
+      if (t.loose) {
+        t.age += dt;
+        if (t.age > 45 || t.loose.curP.y < -14) { this.retire(t); continue; }
+        // The body turns about its middle, the drawing about its foot.
+        v.set(0, -t.scale.y * 2.4, 0).applyQuaternion(t.loose.rotation).add(t.loose.position);
+        wood.loose.setMatrixAt(t.slot, m4.compose(v, t.loose.rotation, sz.copy(t.scale).multiplyScalar(1 - smoothstep(43, 45, t.age)))); wood.loose.instanceMatrix.needsUpdate = true;
+      } else if (!t.collider.isEnabled()) {
+        // A new one grows once the ground has closed.
+        if (t.age < 0 ? Math.abs(this.earth.offset(t.at.x, t.at.z)) > 0.1 : false) continue;
+        t.age += dt;
+        const k = smoothstep(-2.5, 0, t.age);
+        wood.fixed.setMatrixAt(t.i, m4.compose(v.set(t.at.x, t.at.y - 0.2, t.at.z), t.turn, sz.copy(t.scale).multiplyScalar(k))); wood.fixed.instanceMatrix.needsUpdate = true;
+        if (t.age >= 0) t.collider.setEnabled(true);
+      }
+    }
+    for (const w of this.woods) w.loose.visible = this.trees.some((t) => t.loose && this.woods[t.kind] === w);
+  }
+  reset() { for (const t of this.trees) if (t.loose || !t.collider.isEnabled()) { this.retire(t); t.age = -0.01; } }
+  get uprooted() { return this.trees.filter((t) => t.loose).length; }
 
   private scatter(isle: Isle, count: number, seed: number, minH: number, maxH: number, clear: number, spread = 0.95, margin = 1.5) {
     const r = rng(seed), out: Vector3[] = [];
@@ -263,25 +422,29 @@ export class Terrain {
   private plants(grain: Texture) {
     const r = rng(5), m = new Matrix4(), q = new Quaternion(), up = new Vector3(0, 1, 0), s = new Vector3();
     const instanced = (g: BufferGeometry, mat: MeshLambertMaterial, spots: Vector3[], scale: () => number, sink: number, shadow = true) => {
-      const mesh = new InstancedMesh(g, mat, spots.length);
+      const mesh = new InstancedMesh(g, mat, spots.length), forms: { scale: Vector3; turn: Quaternion }[] = [];
       spots.forEach((p, i) => {
         const k = scale();
         q.setFromAxisAngle(up, r() * Math.PI * 2);
         mesh.setMatrixAt(i, m.compose(new Vector3(p.x, p.y - sink, p.z), q, s.set(k, k * lerp(0.9, 1.15, r()), k)));
+        forms.push({ scale: s.clone(), turn: q.clone() });
       });
       mesh.castShadow = shadow; mesh.receiveShadow = shadow;
       mesh.computeBoundingSphere();
       this.scene.add(mesh);
-      return mesh;
+      return { mesh, forms };
     };
     const palms = [...this.scatter(MAIN, 34, 11, 1.2, 3.6, 5.5), ...this.scatter(TIDE, 5, 12, 1, 4, 4), ...this.scatter(STORM, 5, 13, 0.9, 3.5, 4)];
     // A thick wood at Whisper Pines, and strays elsewhere.
     const near = (p: Vector3) => Math.hypot(p.x - PINES.x, p.z - PINES.z);
     const pines = [...this.scatter({ name: '', ...PINES, r: 20 }, 34, 22, 2.6, 12, 2.9).filter((p) => near(p) > 7), ...this.scatter(MAIN, 42, 21, 3.6, 21, 4).filter((p) => near(p) > 20)];
-    const leaf = () => clearing(sway(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), 0.012, 1.8));
-    instanced(palmGeometry(), leaf(), palms, () => 0.85 + r() * 0.35, 0.2);
-    instanced(pineGeometry(), leaf(), pines, () => 0.9 + r() * 0.6, 0.2);
-    for (const p of [...palms, ...pines]) this.physics.fixed(RAPIER.ColliderDesc.capsule(1.6, 0.3).setTranslation(p.x, p.y + 1.7, p.z));
+    const leaf = (rooted: boolean) => clearing(sway(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), 0.012, 1.8, rooted), rooted ? 'rooted' : 'loose');
+    for (const [kind, [g, spots, size]] of ([[palmGeometry(), palms, () => 0.85 + r() * 0.35], [pineGeometry(), pines, () => 0.9 + r() * 0.6]] as const).entries()) {
+      const { mesh, forms } = instanced(g, leaf(true), spots, size, 0.2), loose = new InstancedMesh(g, leaf(false), LOOSE);
+      for (let i = 0; i < LOOSE; i++) loose.setMatrixAt(i, GONE);
+      loose.castShadow = true; loose.frustumCulled = false; loose.visible = false; this.scene.add(loose); this.woods.push({ fixed: mesh, loose });
+      spots.forEach((p, i) => this.trees.push({ kind, i, at: p, ...forms[i]!, collider: this.physics.fixed(RAPIER.ColliderDesc.capsule(1.6, 0.3).setTranslation(p.x, p.y + 1.7, p.z)), loose: null, slot: 0, age: 0 }));
+    }
 
     const rock = new IcosahedronGeometry(1, 1);
     const rp = rock.attributes.position!;
@@ -294,8 +457,8 @@ export class Terrain {
     const rocks = [...this.scatter(MAIN, 46, 31, -1.5, 24, 4.5, 1.05), ...this.scatter(STORM, 9, 32, -1.5, 3, 3, 1.1), ...this.scatter(TIDE, 7, 33, -1.5, 4, 3, 1.1)];
     const sizes = rocks.map(() => 0.6 + r() ** 2 * 1.7);
     let i = 0;
-    instanced(rock, new MeshLambertMaterial({ vertexColors: true, map: grain }), rocks, () => sizes[i++]!, 0.1);
-    rocks.forEach((p, k) => this.physics.fixed(RAPIER.ColliderDesc.ball(sizes[k]! * 0.82).setTranslation(p.x, p.y - 0.1, p.z)));
+    const { mesh: stones } = instanced(rock, new MeshLambertMaterial({ vertexColors: true, map: grain }), rocks, () => sizes[i++]!, 0.1);
+    this.rocks = { mesh: stones, spots: rocks, sizes, colliders: rocks.map((p, k) => this.physics.fixed(RAPIER.ColliderDesc.ball(sizes[k]! * 0.82).setTranslation(p.x, p.y - 0.1, p.z))) };
 
     const blade: number[] = [];
     for (let b = 0; b < 5; b++) {
@@ -309,9 +472,10 @@ export class Terrain {
     const spots = [...this.scatter(MAIN, this.grassMax - 300, 41, 2.3, 24, 0, 0.95, 0), ...this.scatter(STORM, 200, 42, 2, 4, 0, 0.95, 0), ...this.scatter(TIDE, 100, 43, 1.9, 5, 0, 0.95, 0)];
     // Shuffled, so that a lower count thins the field evenly.
     for (let k = spots.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [spots[k], spots[j]] = [spots[j]!, spots[k]!]; }
-    this.grass = instanced(g, sway(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), 0.16, 1.5), spots, () => 0.8 + r() * 0.9, 0.03, false);
+    this.grass = instanced(g, sway(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), 0.16, 1.5), spots, () => 0.8 + r() * 0.9, 0.03, false).mesh;
     this.grassMax = spots.length;
   }
 
   setGrass(count: number) { this.grass.count = Math.min(count, this.grassMax); }
 }
+const GONE = new Matrix4().makeScale(0, 0, 0), m4 = new Matrix4(), v = new Vector3(), sz = new Vector3();
