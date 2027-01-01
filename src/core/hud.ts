@@ -6,6 +6,7 @@ import { POWER_IDS } from './input';
 import { MAP_PLACES, drawMap, mapSpot } from './map';
 import { clamp } from './math';
 import type { Settings } from './settings';
+import { buzz } from './touch';
 
 const el = (tag: string, cls: string, parent: HTMLElement, text = '') => {
   const n = document.createElement(tag);
@@ -15,11 +16,14 @@ const el = (tag: string, cls: string, parent: HTMLElement, text = '') => {
   return n;
 };
 
-const ICONS: Record<PowerId | 'burst' | 'jump' | 'lock' | 'menu' | 'map', string> = {
+const ICONS: Record<PowerId | 'burst' | 'jump' | 'dodge' | 'lock' | 'menu' | 'map', string> = {
   surge: '<path d="M12 3c3.6 4.6 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.4-6.4 6-11z"/><path d="M9 14.5a3 3 0 0 0 3 3"/>',
   gale: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7a2.5 2.5 0 1 1-2.5 2.5"/>',
   frost: '<path d="M12 2v20M3.5 7l17 10M20.5 7l-17 10M12 6l-2.5-2M12 6l2.5-2M12 18l-2.5 2M12 18l2.5 2"/>',
   bolt: '<path d="M13 2 5 13h6l-1 9 9-12h-7z"/>',
+  ember: '<path d="M12 2.5c1 3.6 5.8 5.6 5.8 11.2a5.8 5.8 0 0 1-11.6 0c0-2.6 1.4-4 2.2-5.8.9 1 1.4 1.8 1.7 2.9 1.6-2 2.3-4.8 1.9-8.3z"/><path d="M12 19.5c-1.7 0-2.7-1.2-2.7-2.7 0-1.5 1.5-2.3 2.7-4 1.2 1.7 2.7 2.5 2.7 4 0 1.5-1 2.7-2.7 2.7z"/>',
+  star: '<circle cx="12" cy="12" r="4.2"/><path d="M15.9 9.6c3.6-.8 6-.7 6.3.3.5 1.6-4 4.3-9.8 6-5.9 1.7-11 1.9-11.5.3-.3-1 1.4-2.5 4.4-4M19 3v3M17.5 4.5h3"/>',
+  dodge: '<path d="M13 5l7 7-7 7M6.500 8l4 4-4 4M2 10.500l1.500 1.500L2 13.500"/>',
   burst: '<path d="M12 2v5M12 17v5M2 12h5M17 12h5M5 5l3.4 3.4M15.6 15.6 19 19M19 5l-3.4 3.4M8.4 15.6 5 19"/><circle cx="12" cy="12" r="2"/>',
   jump: '<path d="M5 13l7-7 7 7M5 20l7-7 7 7"/>',
   lock: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="12" r="2.5"/>',
@@ -28,7 +32,7 @@ const ICONS: Record<PowerId | 'burst' | 'jump' | 'lock' | 'menu' | 'map', string
 };
 const svg = (id: keyof typeof ICONS) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>`;
 /** Where each element sits on the wheel, as the way a finger slides to reach it. */
-const PETALS: Record<PowerId, [number, number]> = { surge: [0, -1], bolt: [1, 0], frost: [0, 1], gale: [-1, 0] };
+const PETALS: Record<PowerId, [number, number]> = { surge: [0, -1], bolt: [0.87, -0.5], ember: [0.87, 0.5], frost: [0, 1], star: [-0.87, 0.5], gale: [-0.87, -0.5] };
 
 /** What the menu needs to know when it opens. */
 export interface MapView { places: Set<string>; cleared: Set<string>; x: number; z: number; facing: number; goal: { x: number; z: number } | null; canTravel: boolean; stats: [string, string][] }
@@ -73,7 +77,7 @@ export class Hud {
     const purse = el('div', 'purse', vitals);
     purse.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l6 10-6 10-6-10z"/></svg>';
     e.shards = el('b', '', purse, '0'); e.level = el('span', '', purse, 'Power 1'); e.bar = el('i', '', purse);
-    e.fps = el('div', 'fps', root);
+    e.fps = el('div', 'fps', vitals);
 
     // Top middle: where you are going, or who you are fighting
     const top = el('div', 'top', root);
@@ -81,8 +85,9 @@ export class Hud {
     goal.innerHTML = '<svg viewBox="0 0 24 24" class="needle" aria-hidden="true"><path d="M12 3l6 17-6-4-6 4z"/></svg>';
     e.needle = goal.firstElementChild as HTMLElement; e.goalText = el('span', '', goal); e.goalFar = el('em', '', goal);
     goal.addEventListener('click', () => this.openMenu('map'));
-    e.boss = el('div', 'boss', top); e.bossName = el('b', '', e.boss); e.bossBar = el('i', '', el('div', 'track', e.boss)); e.boss.hidden = true;
+    e.boss = el('div', 'boss', top); e.bossName = el('b', '', e.boss); e.bossBar = el('i', '', el('div', 'track', e.boss)); e.bossGhost = el('u', '', e.bossBar.parentElement!); e.boss.hidden = true;
     e.toast = el('div', 'toast', top); e.toast.setAttribute('role', 'status');
+    e.flash = el('div', 'flash', root);
     e.banner = el('div', 'banner', root); e.bannerName = el('b', '', e.banner); e.bannerNote = el('span', '', e.banner);
 
     const gear = el('button', 'gear', root); gear.innerHTML = svg('menu'); gear.setAttribute('aria-label', 'Menu');
@@ -97,17 +102,17 @@ export class Hud {
 
     const title = (e.title = el('div', 'title', root));
     el('h1', '', title, 'Stormkeeper');
-    el('p', '', title, 'Four elements. Three islands. Something stirring on each of them.');
+    el('p', '', title, 'Six elements. Three islands. Something stirring on each of them.');
     this.play = this.button(title, 'Loading', 'primary', () => on.start()); this.play.disabled = true;
     this.applySettings();
   }
 
   private controls(root: HTMLElement) {
-    const e = this.e, pad = (e.pad = el('div', 'pad', root)), make = (id: string, label: string, icon: keyof typeof ICONS) => { const b = (e[id] = el('button', id, pad)); b.innerHTML = svg(icon) + (id === 'burst' ? '<i></i>' : ''); b.setAttribute('aria-label', label); return b; };
+    const e = this.e, pad = (e.pad = el('div', 'pad', root)), make = (id: string, label: string, icon: keyof typeof ICONS) => { const b = (e[id] = el('button', id, pad)); b.innerHTML = svg(icon) + (id === 'burst' || id === 'dodge' ? '<i></i>' : ''); b.setAttribute('aria-label', label); return b; };
     /** Press and release, with any drag in between turning the view. */
     const press = (b: HTMLElement, go: (down: boolean) => void) => {
       let id = -1, x = 0, y = 0;
-      b.addEventListener('pointerdown', (ev) => { ev.preventDefault(); if (id >= 0) return; id = ev.pointerId; x = ev.clientX; y = ev.clientY; try { b.setPointerCapture(id); } catch { /* synthetic pointer */ } b.classList.add('down'); go(true); });
+      b.addEventListener('pointerdown', (ev) => { ev.preventDefault(); if (id >= 0) return; id = ev.pointerId; x = ev.clientX; y = ev.clientY; try { b.setPointerCapture(id); } catch { /* synthetic pointer */ } b.classList.add('down'); buzz(8); go(true); });
       b.addEventListener('pointermove', (ev) => { if (ev.pointerId !== id) return; this.input.drag(ev.clientX - x, ev.clientY - y); x = ev.clientX; y = ev.clientY; });
       const up = (ev: PointerEvent) => { if (ev.pointerId !== id) return; id = -1; b.classList.remove('down'); go(false); };
       for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(t, up);
@@ -115,6 +120,7 @@ export class Hud {
     press(make('cast', 'Hold to pour the element', 'surge'), (d) => this.input.pressCast(d));
     press(make('burst', 'Tap for a burst, hold for a great power', 'burst'), (d) => this.input.pressBurst(d));
     press(make('jump', 'Jump. Hold to glide', 'jump'), (d) => this.input.pressJump(d));
+    press(make('dodge', 'Dodge', 'dodge'), (d) => { if (d) this.input.pressDodge(); });
     make('lock', 'Lock on', 'lock').addEventListener('pointerdown', (ev) => { ev.preventDefault(); this.input.pressLock(); });
 
     // The wheel: press, slide and let go, or tap it open and tap a petal.
@@ -126,9 +132,9 @@ export class Hud {
       this.petals.set(id, p);
     }
     let from: { id: number; x: number; y: number; over: PowerId | null; had: boolean } | null = null;
-    const over = (dx: number, dy: number) => (Math.hypot(dx, dy) < 26 ? null : POWER_IDS.reduce((a, b) => (PETALS[b][0] * dx + PETALS[b][1] * dy > PETALS[a][0] * dx + PETALS[a][1] * dy ? b : a)));
+    const over = (dx: number, dy: number) => (Math.hypot(dx, dy) < 24 ? null : POWER_IDS.reduce((a, b) => (PETALS[b][0] * dx + PETALS[b][1] * dy > PETALS[a][0] * dx + PETALS[a][1] * dy ? b : a)));
     pick.addEventListener('pointerdown', (ev) => { ev.preventDefault(); if (from) return; from = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, over: null, had: this.choosing }; try { pick.setPointerCapture(ev.pointerId); } catch { /* synthetic pointer */ } this.open(true); });
-    pick.addEventListener('pointermove', (ev) => { if (ev.pointerId !== from?.id) return; from.over = over(ev.clientX - from.x, ev.clientY - from.y); for (const [id, p] of this.petals) p.classList.toggle('over', id === from.over); });
+    pick.addEventListener('pointermove', (ev) => { if (ev.pointerId !== from?.id) return; const now = over(ev.clientX - from.x, ev.clientY - from.y); if (now && now !== from.over) buzz(6); from.over = now; for (const [id, p] of this.petals) p.classList.toggle('over', id === from.over); });
     const done = (ev: PointerEvent) => { if (ev.pointerId !== from?.id) return; const f = from; from = null; if (f.over) { this.input.choose(f.over); this.open(false); } else if (f.had) this.open(false); };
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) pick.addEventListener(t, done);
     document.addEventListener('pointerdown', (ev) => { if (this.choosing && !pad.contains(ev.target as Node)) this.open(false); });
@@ -155,10 +161,13 @@ export class Hud {
       const list = el('dl', '', card);
       for (const [k, v] of [['Hold', m.hold], ['Burst', m.tap], ['Hold burst', m.big], ['Jump in the air', m.jump]] as const) { el('dt', '', list, k); el('dd', '', list, v); }
     }
-    el('p', 'note', pages.moves!, 'Soak a foe and lightning bites deeper. Freeze it solid and a burst will shatter it. Wind sends orbs back. Whirlwinds carry water, frost and fire.');
+    el('p', 'note', pages.moves!, 'Dodge just as a blow lands and time slows for you. Hurt a guardian enough and it staggers. Soak a foe and lightning bites deeper. Freeze it solid and a burst will shatter it. Wind sends orbs back. Whirlwinds carry water, frost and fire.');
 
     this.toggle(pages.options!, 'Low quality', () => settings.quality === 'low', (v) => { settings.quality = v ? 'low' : 'high'; });
     this.toggle(pages.options!, 'Sound', () => settings.sound, (v) => { settings.sound = v; });
+    this.toggle(pages.options!, 'Vibration', () => settings.haptics, (v) => { settings.haptics = v; });
+    this.slider(pages.options!, 'Button size', [0.8, 1.25], () => settings.size, (v) => { settings.size = v; });
+    this.slider(pages.options!, 'Look speed', [0.5, 2], () => settings.look, (v) => { settings.look = v; });
     this.toggle(pages.options!, 'Show FPS', () => settings.showFps, (v) => { settings.showFps = v; });
     this.button(pages.options!, 'Full screen', '', () => {
       if (document.fullscreenElement) void document.exitFullscreen();
@@ -200,7 +209,12 @@ export class Hud {
     input.type = 'checkbox'; input.checked = get();
     input.addEventListener('change', () => { set(input.checked); this.applySettings(); this.on.settings(this.settings); });
   }
-  private applySettings() { this.e.fps!.hidden = !this.settings.showFps; }
+  private slider(parent: HTMLElement, text: string, [lo, hi]: [number, number], get: () => number, set: (v: number) => void) {
+    const label = el('label', 'toggle', parent, text), input = el('input', '', label) as HTMLInputElement;
+    input.type = 'range'; input.min = `${lo}`; input.max = `${hi}`; input.step = '0.05'; input.value = `${get()}`;
+    input.addEventListener('input', () => { set(Number(input.value)); this.applySettings(); this.on.settings(this.settings); });
+  }
+  private applySettings() { this.e.fps!.hidden = !this.settings.showFps; this.root.style.setProperty('--size', `${this.settings.size}`); }
 
   openMenu(tab = 'map') { if (!this.e.title!.hidden || !this.e.menu!.hidden) return; this.open(false); this.turn(tab); this.chart(); this.e.menu!.hidden = false; this.on.pause(true); }
   closeMenu() { this.e.menu!.hidden = true; this.on.pause(false); }
@@ -220,10 +234,14 @@ export class Hud {
     if (quiet || this.taught.has(id)) return;
     this.taught.add(id);
     const m = MOVES[id];
-    this.toast(`${m.name}: hold for ${m.hold.toLowerCase()}, tap burst for ${m.tap.toLowerCase()}, hold burst for ${m.big.toLowerCase()}`, 5);
+    this.toast(`${m.name}|${id}|${m.hold}|${m.tap}|${m.big}`, 4.5);
   }
-  /** quick and big: how nearly each is ready. charge: how long burst has been held. */
-  ability(quick: number, big: number, charge: number) {
+  /** A word in passing, low on the screen. */
+  flash(text: string) { const f = this.e.flash!; f.textContent = text; f.classList.remove('show'); void f.offsetWidth; f.classList.add('show'); }
+
+  /** quick, big and dodge: how nearly each is ready. charge: how long burst has been held. */
+  ability(quick: number, big: number, charge: number, dodge: number) {
+    this.when('dodge', dodge.toFixed(2), () => { const d = this.e.dodge!; d.style.setProperty('--quick', dodge.toFixed(2)); d.classList.toggle('waiting', dodge < 1); });
     this.when('ability', `${quick.toFixed(2)} ${big.toFixed(2)} ${charge.toFixed(2)}`, () => {
       const s = this.e.burst!; s.style.setProperty('--quick', quick.toFixed(2)); s.style.setProperty('--big', big.toFixed(2)); s.style.setProperty('--charge', charge.toFixed(2));
       s.classList.toggle('waiting', quick < 1); s.classList.toggle('great', big >= 1); s.classList.toggle('charging', charge > 0 && big >= 1);
@@ -234,7 +252,8 @@ export class Hud {
     this.when('health', now * 100 + max, () => {
       const box = this.e.hearts!;
       for (; this.pips.length < max / 2;) { const p = el('span', '', box); p.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-1.5A5 5 0 0 1 22 8c0 4-3 7-10 13z"/></svg>'; this.pips.push(p); }
-      this.pips.forEach((p, i) => { p.hidden = i >= max / 2; p.style.setProperty('--full', `${clamp(now - i * 2, 0, 2) * 50}%`); });
+      const before = Number(this.was.hearts ?? now); this.was.hearts = now;
+      this.pips.forEach((p, i) => { if (now < before && i * 2 < before && i * 2 + 2 > now) { p.classList.remove('lost'); void p.offsetWidth; p.classList.add('lost'); } p.hidden = i >= max / 2; p.style.setProperty('--full', `${clamp(now - i * 2, 0, 2) * 50}%`); });
       box.classList.toggle('low', now <= 2); box.setAttribute('aria-label', `${now / 2} of ${max / 2} hearts`);
     });
   }
@@ -242,7 +261,14 @@ export class Hud {
   hurt() { const v = this.e.veil!; v.classList.remove('hurt'); void v.offsetWidth; v.classList.add('hurt'); }
   fade(on: boolean, text = '') { const v = this.e.veil!; v.classList.toggle('dark', on); if (on) v.dataset.text = text; }
 
-  goal(text: string) { this.when('goal', text, () => { this.e.goalText!.textContent = text; }); }
+  /** Named in full when it changes, then only the arrow and the distance stay. */
+  goal(text: string) {
+    this.when('goal', text, () => {
+      const g = this.e.goal!; this.e.goalText!.textContent = text; g.classList.remove('small'); g.setAttribute('aria-label', `${text}. Open the map`);
+      clearTimeout(this.goalTimer); this.goalTimer = window.setTimeout(() => g.classList.add('small'), 9000);
+    });
+  }
+  private goalTimer = 0;
   /** Points the needle and the mark in the world at the goal. */
   point(at: Vector3 | null, far: number) {
     const e = this.e;
@@ -265,7 +291,8 @@ export class Hud {
   foe(target: Foe | null, shown: Foe | null, near: boolean, boss: Foe | null) {
     const e = this.e;
     this.when('lock', `${!!target} ${near || !!target}`, () => { e.lock!.hidden = !(near || target); e.lock!.classList.toggle('on', !!target); });
-    this.when('boss', boss ? `${boss.kind}${boss.health.toFixed(3)}` : '', () => { e.boss!.hidden = !boss; e.goal!.hidden = !!boss; if (boss) { e.bossName!.textContent = boss.breed.name; e.bossBar!.style.transform = `scaleX(${clamp(boss.health, 0, 1)})`; } });
+    this.when('boss', boss ? `${boss.kind}${boss.health.toFixed(3)}` : '', () => { e.boss!.hidden = !boss; e.goal!.hidden = !!boss; if (boss) { e.bossName!.textContent = boss.breed.name; e.bossBar!.style.transform = e.bossGhost!.style.transform = `scaleX(${clamp(boss.health, 0, 1)})`; } });
+    this.when('reel', !!boss && boss.daze > 0, () => { e.boss!.classList.toggle('reeling', !!boss && boss.daze > 0); });
     const small = shown && shown !== boss ? shown : null, s = small && this.project(top.copy(small.position).setY(small.position.y + small.radius + 0.5)), seen = !!s && !s.behind && Math.abs(s.x) < 1 && Math.abs(s.y) < 1;
     e.tag!.hidden = !seen;
     if (seen && small) { e.tag!.style.transform = `translate(${s!.px}px, ${s!.py}px)`; this.when('tag', `${small.kind}${small.health.toFixed(2)}`, () => { e.tagName!.textContent = small.breed.name; e.tagBar!.style.transform = `scaleX(${clamp(small.health, 0, 1)})`; }); }
@@ -285,7 +312,9 @@ export class Hud {
     const q = this.queue.shift(), t = this.e.toast!;
     t.classList.toggle('show', !!q); this.busy = 0;
     if (!q) return;
-    t.textContent = q[0];
+    // Moves of an element are shown beside the buttons that make them.
+    const [name, id, hold, tap, big] = q[0].split('|');
+    if (big) { t.replaceChildren(); el('b', id!, t, name!); for (const [cls, move] of [['hold', hold!], ['tap', tap!], ['tap held', big]] as const) { const k = el('span', '', t); k.innerHTML = cls === 'hold' ? `<i class="key hold ${id}"></i>` : `<i class="key ${cls} ${id}">${svg('burst')}</i>`; k.append(move); } } else t.textContent = q[0];
     this.busy = window.setTimeout(() => { t.classList.remove('show'); this.busy = window.setTimeout(() => this.next(), 250); }, q[1] * 1000);
   }
   /** Shown once, on a first visit. */
@@ -295,6 +324,7 @@ export class Hud {
     this.toast('Hold the big button to pour water. Slide on it to aim.', 5);
     this.toast('Tap the star for a quick burst. Hold it for a great power.', 5);
     this.toast('Press the small drop and slide to change element.', 5);
+    this.toast('The double arrow dodges. Nothing can touch you in the middle of one.', 5);
   }
 }
 const view = new Vector3(), top = new Vector3();

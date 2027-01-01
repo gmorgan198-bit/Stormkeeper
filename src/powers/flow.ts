@@ -6,13 +6,15 @@ import { BODY } from './breaker';
 import type { ElementWorld } from './shared';
 
 const NODES = 26, SIDES = 12;
-export type FlowKind = 'surge' | 'gale' | 'frost';
+export type FlowKind = 'surge' | 'gale' | 'frost' | 'ember' | 'star';
 interface Spec { speed: number; drop: number; drag: number; life: number; near: number; far: number }
 /** far: radius at the end. Water keeps its shape and falls; breath and wind spread out and slow down. */
 export const FLOWS: Record<FlowKind, Spec> = {
   surge: { speed: 27, drop: 11, drag: 0.15, life: 0.74, near: 0.13, far: 0.55 },
   gale: { speed: 34, drop: 0, drag: 1.5, life: 0.62, near: 0.3, far: 1.9 },
   frost: { speed: 23, drop: 1, drag: 1.5, life: 0.72, near: 0.14, far: 2 },
+  ember: { speed: 25, drop: -3, drag: 1.3, life: 0.66, near: 0.12, far: 1.25 },
+  star: { speed: 62, drop: 0, drag: 0, life: 0.27, near: 0.15, far: 0.42 },
 };
 interface Node { p: Vector3; v: Vector3; age: number; r: number; on: boolean }
 
@@ -59,7 +61,16 @@ export class Flow {
     const air = `varying vec3 vW; varying vec3 vN; varying vec3 vF; uniform float uTime; uniform float uStorm; uniform sampler2D uNoise;
       void main() {
         vec3 V = normalize(cameraPosition - vW); float face = abs(dot(normalize(vN), V));
-        ${kind === 'frost' ? `
+        ${kind === 'ember' ? `
+        // White at the hand, then gold, then red tongues that tear away.
+        float a = texture2D(uNoise, vec2(vF.y * 1.0 + vF.z * 0.012, vF.z * 0.05)).a, b = texture2D(uNoise, vec2(vF.y * 2.0 - vF.z * 0.03 + 0.4, vF.z * 0.13)).a, n = a * 0.62 + b * 0.38;
+        float heat = 1.25 - vF.x * 1.05 + (n - 0.5) * 1.5 - (1.0 - face) * 0.35;
+        vec3 c = mix(vec3(0.62, 0.03, 0.0), vec3(1.0, 0.16, 0.01), smoothstep(0.0, 0.4, heat)); c = mix(c, vec3(1.0, 0.50, 0.03), smoothstep(0.35, 0.85, heat)); c = mix(c, vec3(1.0, 0.90, 0.50), smoothstep(0.9, 1.35, heat));
+        float d = 1.15 * smoothstep(0.22 + vF.x * 0.2, 0.42 + vF.x * 0.08, n + 0.16 * (1.0 - vF.x)) * smoothstep(0.05, 0.6, face);` : kind === 'star' ? `
+        // A hard bright thread in a sleeve of slow violet light, with sparks of white running along it.
+        float n = texture2D(uNoise, vec2(vF.y * 1.0 + vF.z * 0.03, vF.z * 0.03)).a, glint = smoothstep(0.64, 0.78, texture2D(uNoise, vec2(vF.y * 2.0, vF.z * 0.12)).a), core = smoothstep(0.5, 0.85, face);
+        vec3 c = mix(vec3(0.42, 0.10, 1.25), vec3(1.9, 1.7, 2.4), clamp(core + glint, 0.0, 1.0));
+        float d = (0.25 + 0.6 * smoothstep(0.35, 0.6, n)) * smoothstep(0.0, 0.5, face) + core + glint;` : kind === 'frost' ? `
         float a = texture2D(uNoise, vec2(vF.y * 0.5 + vF.z * 0.010, vF.z * 0.035)).a, b = texture2D(uNoise, vec2(vF.y * 1.0 - vF.z * 0.02 + 0.4, vF.z * 0.085)).a, n = a * 0.6 + b * 0.4;
         float glint = smoothstep(0.66, 0.80, texture2D(uNoise, vec2(vF.y * 3.0, vF.z * 0.30)).a);
         vec3 c = mix(vec3(0.42, 0.78, 0.95), vec3(0.95, 0.99, 1.0), smoothstep(0.40, 0.66, n) + 0.25 * vF.x) * (1.0 - uStorm * 0.2) + glint * 0.6;
@@ -69,8 +80,8 @@ export class Flow {
         float thread = smoothstep(0.45, 0.58, a) * 0.8 + smoothstep(0.52, 0.64, b) * 0.7;
         vec3 c = mix(vec3(0.66, 0.86, 0.78), vec3(1.0), thread) * (1.0 - uStorm * 0.2);
         float d = (0.12 + thread) * smoothstep(0.0, 0.25, face);`}
-        gl_FragColor = vec4(c, clamp(d * smoothstep(0.0, 0.06, vF.x) * smoothstep(1.0, 0.62, vF.x), 0.0, 0.92));
-        #include <tonemapping_fragment>
+        gl_FragColor = vec4(c, clamp(d * smoothstep(0.0, ${kind === 'star' ? '0.01' : '0.06'}, vF.x) * smoothstep(1.0, ${kind === 'star' ? '0.9' : '0.62'}, vF.x), 0.0, ${kind === 'star' ? '1.0' : '0.92'}));
+        ${kind === 'ember' ? '' : '#include <tonemapping_fragment>'}
         #include <colorspace_fragment>
       }`;
     this.mesh = new Mesh(g, new ShaderMaterial({ transparent: true, depthWrite: kind === 'surge', side: DoubleSide, uniforms: { ...w.water.uniforms, ...env, uDetail: { value: w.detail } }, vertexShader: vertex, fragmentShader: kind === 'surge' ? water : air }));

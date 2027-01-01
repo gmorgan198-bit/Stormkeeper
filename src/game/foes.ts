@@ -19,8 +19,8 @@ export const BREEDS: Record<FoeKind, Breed> = {
   wisp: { name: 'Gloomling', hp: 30, size: 1, pace: 5.2, heft: 0, sight: 21, hover: 1.5, radius: 0.75, most: 14 },
   hexer: { name: 'Hexer', hp: 44, size: 1.1, pace: 4.2, heft: 0.2, sight: 25, hover: 2.3, radius: 0.9, most: 8 },
   brute: { name: 'Boulderback', hp: 130, size: 1.25, pace: 3.7, heft: 0.85, sight: 20, hover: 0, radius: 1.4, most: 4 },
-  murkmaw: { name: 'Murkmaw', hp: 620, size: 2.5, pace: 4.4, heft: 0.97, sight: 15, hover: 0, radius: 2.7, most: 1, boss: true },
-  warden: { name: 'The Storm Warden', hp: 760, size: 2.5, pace: 5.5, heft: 0.97, sight: 15, hover: 4, radius: 2.1, most: 1, boss: true },
+  murkmaw: { name: 'Murkmaw', hp: 540, size: 2.5, pace: 4.4, heft: 0.97, sight: 15, hover: 0, radius: 2.7, most: 1, boss: true },
+  warden: { name: 'The Storm Warden', hp: 660, size: 2.5, pace: 5.5, heft: 0.97, sight: 15, hover: 4, radius: 2.1, most: 1, boss: true },
 };
 const KINDS = Object.keys(BREEDS) as FoeKind[];
 
@@ -40,6 +40,13 @@ export class Foe implements Mark {
   frozen = 0;
   wet = 0;
   stun = 0;
+  /** Alight, weighed down by starlight, and reeling: seconds left of each. */
+  burn = 0;
+  heavy = 0;
+  daze = 0;
+  /** Harm taken since it last reeled. */
+  poise = 0;
+  private ember = 0;
   seen = 0;
   charge = 0;
   raise = 0;
@@ -57,6 +64,8 @@ export class Foe implements Mark {
   get health() { return this.hp / this.breed.hp; }
   get awake() { return this.alive && this.mood !== 'rest' && this.mood !== 'home'; }
   /** Has this hit landed already? */
+  /** Burning bites in half seconds. */
+  scorched(dt: number) { this.ember += dt; if (this.ember < 0.5) return false; this.ember = 0; return true; }
   fresh(id: number, now: number) { if (this.known.has(id)) return false; this.known.set(id, now); if (this.known.size > 24) for (const [k, t] of this.known) if (now - t > 9) this.known.delete(k); return true; }
   forget() { this.known.clear(); }
 }
@@ -71,6 +80,7 @@ export class Foes {
   onDeath: ((f: Foe) => void)[] = [];
   onHurt: ((f: Foe, damage: number, big: boolean) => void)[] = [];
   onWake: ((f: Foe) => void)[] = [];
+  onDaze: ((f: Foe) => void)[] = [];
   onSound: ((s: 'orb' | 'slam' | 'roar', at: Vector3) => void)[] = [];
   /** amount in half hearts. */
   strike: (amount: number, from: Vector3) => boolean = () => false;
@@ -121,7 +131,7 @@ export class Foes {
   spawn(kind: FoeKind, x: number, z: number, camp = '') {
     const f = this.list.find((o) => o.kind === kind && !o.alive);
     if (!f) return null;
-    f.alive = true; f.hp = f.breed.hp; f.mood = 'rest'; f.clock = 0; f.camp = camp; f.chill = f.frozen = f.wet = f.stun = f.charge = f.raise = f.flash = f.seen = f.calls = 0; f.forget();
+    f.alive = true; f.hp = f.breed.hp; f.mood = 'rest'; f.clock = 0; f.camp = camp; f.chill = f.frozen = f.wet = f.stun = f.charge = f.raise = f.flash = f.seen = f.calls = f.burn = f.heavy = f.daze = f.poise = 0; f.forget();
     f.squash.reset(-0.9); f.yaw = Math.random() * 6;
     f.position.set(x, this.floor(x, z) + (f.breed.hover || f.breed.size * 0.95), z); f.home.copy(f.position); f.velocity.set(0, 0, 0);
     this.particles.emit({ at: f.position, count: 16, spread: f.breed.size, velocity: up, scatter: 1.6, life: 1.2, size: 0.9, grow: 1.2, look: 'mist', color: [0.3, 0.2, 0.42], alpha: 0.5 });
@@ -129,7 +139,7 @@ export class Foes {
   }
 
   hit(h: Hit) {
-    if (h.weight !== 'big' || h.kind === 'surge') for (const o of this.orbs) {
+    if (h.weight !== 'big' || h.kind === 'surge' || h.kind === 'ember' || h.kind === 'star') for (const o of this.orbs) {
       if (!o.on || o.ours || !reaches(h, o.p, 0.7)) continue;
       // Wind sends it back where it came from. Anything else puts it out.
       if (h.kind === 'gale') { o.ours = true; o.age = 0; o.v.copy(h.weight === 'stream' ? h.dir : v.subVectors(o.p, h.at).normalize()).multiplyScalar(21); } else { o.on = false; this.puff(o.p, 8); }
@@ -149,23 +159,39 @@ export class Foes {
       damage *= 2; f.frozen = 0; f.chill = -0.4;
       this.particles.emit({ at: f.position, count: 40, spread: f.radius * 0.6, velocity: up, scatter: 6, gravity: 12, life: 1, size: 0.2, look: 'spark', color: [0.75, 0.95, 1], alpha: 1, glow: 0.7 });
     }
+    if (f.daze > 0) damage *= 1.35;
     switch (h.kind) {
-      case 'surge': f.wet = 6; f.velocity.addScaledVector(h.weight === 'burst' ? v.subVectors(f.position, h.at).setY(0).normalize() : h.dir, (h.weight === 'stream' ? 1.5 : 12) * give); break;
+      case 'surge': f.wet = 6; f.burn = 0; f.velocity.addScaledVector(h.weight === 'burst' ? v.subVectors(f.position, h.at).setY(0).normalize() : h.dir, (h.weight === 'stream' ? 1.5 : 12) * give); break;
       case 'gale':
         if (h.weight === 'burst') { f.velocity.y = 12 * (give > 0.5 ? 1 : give + 0.25); f.stun = Math.max(f.stun, 1.1 * give + 0.2); } else if (h.weight === 'stream') f.velocity.addScaledVector(h.dir, 2.7 * give + 0.1);
         break;
+      case 'ember':
+        if (f.frozen > 0) { f.frozen = Math.max(0.05, f.frozen - h.damage * 0.08); f.chill = 0; } else if (f.wet > 0) { f.wet -= h.damage * 0.12; if (Math.random() < 0.4) this.particles.emit({ at: f.position, count: 3, spread: f.radius * 0.6, velocity: up, scatter: 1, life: 1, size: 0.9, grow: 1.4, look: 'mist', color: [0.95, 0.98, 1], alpha: 0.35 }); } else f.burn = h.weight === 'stream' ? Math.max(f.burn, 2.4) : 4;
+        f.chill = Math.max(0, f.chill - 0.2);
+        if (h.weight !== 'stream') f.velocity.addScaledVector(v.subVectors(f.position, h.at).setY(0).normalize(), 9 * give);
+        break;
+      case 'star': f.heavy = Math.max(f.heavy, h.weight === 'stream' ? 1.2 : 2.5); if (h.weight === 'big' && h.damage > 40) f.velocity.addScaledVector(v.subVectors(f.position, h.at).setY(2).normalize(), 15 * give); break;
       case 'frost':
-        f.chill += (h.damage / 26) * lerp(1, f.breed.boss ? 0.12 : 0.35, f.breed.heft);
+        f.burn = 0; f.chill += (h.damage / 26) * lerp(1, f.breed.boss ? 0.12 : 0.35, f.breed.heft);
         if (f.chill >= 1 && f.frozen <= 0) { f.frozen = f.breed.boss ? 1.6 : 3.4 - f.breed.heft; f.chill = 1; f.mood = 'chase'; f.charge = f.raise = 0; }
         break;
       case 'bolt': f.velocity.multiplyScalar(0.5); f.stun = Math.max(f.stun, h.weight === 'stream' ? 0.06 : 0.35 * give); break;
     }
     // A solid blow spoils whatever it was about to do.
     if (h.weight !== 'stream' && f.mood === 'wind' && f.breed.heft < 0.5) { f.mood = 'spent'; f.clock = 0.5; f.charge = f.raise = 0; }
+    // Enough harm in a row and even the heaviest lose their footing.
+    if (f.breed.heft > 0.5 && f.daze <= 0) { f.poise += damage; if (f.poise > f.breed.hp * (f.breed.boss ? 0.22 : 0.5) && f.hp > damage) this.stagger(f); }
     f.hp -= damage; f.flash = Math.min(1, f.flash + (h.weight === 'stream' ? 0.13 : 1)); f.squash.kick(h.weight === 'stream' ? 0.9 : 5);
     this.rouse(f);
     for (const g of this.onHurt) g(f, damage, h.weight !== 'stream');
     if (f.hp <= 0) this.kill(f);
+  }
+
+  private stagger(f: Foe) {
+    f.poise = 0; f.daze = f.breed.boss ? 3 : 2; f.charge = f.raise = 0; f.mood = 'spent'; f.clock = f.daze; f.squash.kick(8);
+    for (const w of this.warnings) if (w.mesh.visible && w.mesh.position.distanceTo(f.position) < 3.5) w.mesh.visible = false;
+    this.fx.ring(f.position, f.radius * 2.4, 0xffe9a0, 0.5);
+    for (const g of this.onDaze) g(f);
   }
 
   private rouse(f: Foe) {
@@ -225,6 +251,8 @@ export class Foes {
     return (['fan', 'marks', 'lunge'] as const)[n % 3]!;
   }
   private static WIND: Record<Move, number> = { lunge: 0.55, orb: 0.75, slam: 0.95, fan: 0.8, marks: 0.7 };
+  /** Guardians take longer over it, so that there is time to get clear. */
+  private static wind(f: Foe) { return Foes.WIND[f.move] * (f.breed.boss ? 1.25 : 1); }
   private near(f: Foe) { return { wisp: 7, hexer: 17, brute: 3.8, murkmaw: 16, warden: 19 }[f.kind]; }
 
   update(dt: number) {
@@ -256,8 +284,18 @@ export class Foes {
       if (f.frozen <= 0) { f.chill = -0.4; f.clock = 0.6; }
       return;
     }
+    f.heavy -= dt;
+    if (f.burn > 0) {
+      f.burn -= dt;
+      if (Math.random() < dt * 22) this.particles.emit({ at: v.copy(p).setY(p.y + b.size * 0.2), count: 1, spread: f.radius * 0.7, velocity: up, scatter: 0.6, life: 0.6, size: 0.6 + b.size * 0.35, grow: 0.2, look: 'flame', color: [1, 0.52, 0.15], alpha: 0.9, glow: 0.7 });
+      if (f.scorched(dt) && (f.hp -= 4) <= 0) { this.kill(f); return; }
+    }
+    if (f.daze > 0) {
+      f.daze -= dt; f.mood = 'spent'; f.clock = Math.max(f.clock, 0.2);
+      const a = this.time * 6; for (let i = 0; i < 2; i++) if (Math.random() < dt * 30) this.particles.emit({ at: v.set(p.x + Math.cos(a + i * 3.14) * f.radius * 0.7, p.y + b.size * 1.15, p.z + Math.sin(a + i * 3.14) * f.radius * 0.7), count: 1, scatter: 0.2, life: 0.5, size: 0.3, look: 'spark', color: [1, 0.9, 0.5], alpha: 1, glow: 1 });
+    }
     f.chill = f.chill > 0 ? Math.max(0, f.chill - dt * 0.16) : Math.min(0, f.chill + dt * 0.12);
-    const slow = 1 - 0.55 * clamp(f.chill, 0, 1), watching = f.awake && !this.calm;
+    const slow = (1 - 0.55 * clamp(f.chill, 0, 1)) * (f.heavy > 0 ? 0.62 : 1), watching = f.awake && !this.calm;
     want.set(0, 0, 0);
     let face = f.yaw, height = stand + (b.hover ? Math.sin(this.time * 2.3 + f.slot * 1.7) * 0.25 : 0);
 
@@ -288,11 +326,11 @@ export class Foes {
         const far = Math.hypot(pl.x - f.home.x, pl.z - f.home.z);
         if (far > (b.boss ? 42 : 50)) f.mood = 'home';
         else if (b.boss && f.health < 0.68 - f.calls * 0.34) this.call(f);
-        else if (f.clock <= 0 && d < near && f.stun <= 0) { f.mood = 'wind'; f.move = this.choose(f, d); f.clock = Foes.WIND[f.move] / slow; f.struck = false; if (f.move === 'slam') this.warn(v.set(p.x, floor, p.z), b.boss ? 5.5 : 4.3, f.clock); if (f.move === 'marks') this.marks(f); if (f.move === 'orb' || f.move === 'fan') for (const g of this.onSound) g('orb', p); }
+        else if (f.clock <= 0 && d < near && f.stun <= 0) { f.mood = 'wind'; f.move = this.choose(f, d); f.clock = Foes.wind(f) / slow; f.struck = false; if (f.move === 'slam') this.warn(v.set(p.x, floor, p.z), b.boss ? 5.5 : 4.3, f.clock); if (f.move === 'marks') this.marks(f); if (f.move === 'orb' || f.move === 'fan') for (const g of this.onSound) g('orb', p); }
         break;
       }
       case 'wind': {
-        const t = clamp(1 - f.clock / (Foes.WIND[f.move] / slow), 0, 1);
+        const t = clamp(1 - f.clock / (Foes.wind(f) / slow), 0, 1);
         f.charge = t; face = Math.atan2(dx, dz);
         if (f.move === 'slam' || f.move === 'marks') f.raise = smoothstep(0, 0.7, t); else if (f.move === 'lunge') { want.set(-dx / (d || 1), 0, -dz / (d || 1)).multiplyScalar(2.2); f.raise = b.hover ? -0.6 * t : 0.5 * t; }
         if (f.clock <= 0) {
@@ -312,7 +350,7 @@ export class Foes {
         if (f.clock <= 0) { if (f.move === 'slam') { this.slam(f); f.squash.kick(-7); } f.mood = 'spent'; f.charge = 0; f.raise = 0; f.clock = { wisp: 1.1, hexer: 1.5, brute: 1.7, murkmaw: 1.3, warden: 1.1 }[f.kind] * (f.breed.boss && f.health < 0.5 ? 0.7 : 1); }
         break;
       }
-      case 'spent': if (f.clock <= 0) { f.mood = 'chase'; f.clock = 0.3 + Math.random() * 0.8; } face = Math.atan2(dx, dz); break;
+      case 'spent': if (f.daze > 0) { f.raise = -0.5; height -= b.hover * 0.45; break; } if (f.raise < 0) f.raise = 0; if (f.clock <= 0) { f.mood = 'chase'; f.clock = 0.3 + Math.random() * 0.8; } face = Math.atan2(dx, dz); break;
     }
 
     // Room for each other

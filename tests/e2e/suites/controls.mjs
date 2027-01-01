@@ -39,12 +39,33 @@ export default async function controls({ g, check, state }) {
   await press('.pick'); await g.step(0.3);
   check('the wheel slows the world', await g.page.evaluate(() => window.game.hud.choosing && window.game.slow < 0.5));
   await g.shot('wheel');
-  await press('.pick', 'pointermove', { clientX: 815 }); await press('.pick', 'pointerup', { clientX: 815 }); await g.step(0.1);
-  check('sliding right chooses lightning', await g.page.evaluate(() => window.game.powers.current === 'bolt' && !window.game.hud.choosing));
+  await press('.pick', 'pointermove', { clientX: 815, clientY: 298 }); await press('.pick', 'pointerup', { clientX: 815, clientY: 298 }); await g.step(0.1);
+  check('sliding up and right chooses lightning', await g.page.evaluate(() => window.game.powers.current === 'bolt' && !window.game.hud.choosing));
   await press('.pick'); await press('.pick', 'pointerup'); await press('.petal.frost'); await g.step(0.3);
   check('tapping a petal chooses ice', await g.page.evaluate(() => window.game.powers.current === 'frost' && !window.game.hud.choosing));
   await press('.burst'); await g.step(0.1); await press('.burst', 'pointerup'); await g.step(0.05);
   check('a tap on burst is the quick move', await g.page.evaluate(() => window.game.powers.quick.frost < 1 && window.game.powers.ready.frost === 1));
+
+  // Six petals, each reached by sliding its own way.
+  const reached = [];
+  for (const [id, x, y] of [['surge', 0, -60], ['bolt', 52, -30], ['ember', 52, 30], ['frost', 0, 60], ['star', -52, 30], ['gale', -52, -30]]) {
+    await press('.pick'); await press('.pick', 'pointermove', { clientX: 760 + x, clientY: 330 + y }); await press('.pick', 'pointerup', { clientX: 760 + x, clientY: 330 + y }); await g.step(0.05);
+    if (await g.page.evaluate((id) => window.game.powers.current === id, id)) reached.push(id);
+  }
+  check('all six elements can be reached by sliding', reached.length === 6, reached.join(' '));
+
+  // Dodge, with the real button
+  await g.step(0.6);
+  const from = await state();
+  await press('.dodge'); await press('.dodge', 'pointerup'); await g.step(0.1);
+  const mid = await g.page.evaluate(() => window.game.player.slippery);
+  await g.step(0.6);
+  const to = await state(), far = Math.hypot(to.x - from.x, to.z - from.z);
+  check('the dodge button throws it clear', mid && far > 4 && far < 11, `${far.toFixed(1)} m`);
+  await g.step(0.4); await press('.dodge'); await press('.dodge', 'pointerup'); await g.step(0.05); await press('.dodge'); await g.step(0.5);
+  check('dodges cannot be chained without a pause', await g.page.evaluate(() => window.game.player.rolling === 0 && window.game.player.dodgeWait > 0));
+  const spots = await g.page.evaluate(() => ['cast', 'burst', 'jump', 'dodge', 'pick'].map((c) => { const r = document.querySelector(`.pad .${c}`).getBoundingClientRect(); return [c, r.x + r.width / 2, r.y + r.height / 2, r.width / 2]; }));
+  check('no two buttons overlap', spots.every(([, x, y, r], i) => spots.slice(i + 1).every(([, a, b, s]) => Math.hypot(x - a, y - b) > r + s)));
 
   await g.page.tap('.gear');
   await g.shot('menu');
@@ -53,6 +74,9 @@ export default async function controls({ g, check, state }) {
   await g.page.locator('.tab').nth(2).click();
   await g.page.locator('.toggle input').first().click();
   check('quality toggle switches at once', await g.page.evaluate(() => window.game.settings.quality === 'high' && window.game.renderer.shadowMap.enabled));
+  await g.page.locator('.toggle input[type=range]').first().fill('1.2');
+  check('button size follows its slider', await g.page.evaluate(() => window.game.settings.size === 1.2 && document.querySelector('.pad .cast').getBoundingClientRect().width > 110));
+  await g.shot('settings');
   await g.page.tap('.sheet .head .btn.primary');
   check('resume continues', await g.page.evaluate(() => !window.game.paused && window.game.input.enabled));
   check('pixel ratio stays within the cap', await g.page.evaluate(() => window.game.renderer.getPixelRatio() <= 1.5));

@@ -1,7 +1,7 @@
 import { clamp } from './math';
 
-export type PowerId = 'surge' | 'gale' | 'frost' | 'bolt';
-export const POWER_IDS: PowerId[] = ['surge', 'gale', 'frost', 'bolt'];
+export type PowerId = 'surge' | 'gale' | 'frost' | 'bolt' | 'ember' | 'star';
+export const POWER_IDS: PowerId[] = ['surge', 'gale', 'frost', 'bolt', 'ember', 'star'];
 
 /** Analogue stick value from a drag, with a dead zone and a unit-circle clamp. */
 export function stickValue(dx: number, dy: number, radius: number, dead = 0.12) {
@@ -31,6 +31,10 @@ export class Input {
   private burstAt = -1;
   private burst: 'tap' | 'big' | null = null;
   private lock = false;
+  /** Seconds left in which a dodge pressed a little early still counts. */
+  private dodge = 0;
+  /** How fast the view follows the finger. */
+  lookSpeed = 1;
   private clock = 0;
   private keys = new Set<string>();
   private stickId = -1;
@@ -50,10 +54,11 @@ export class Input {
       if (e.repeat || !this.enabled) return;
       this.keys.add(e.code);
       if (e.code === 'Space') { this.pressJump(true); e.preventDefault(); }
-      const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
+      const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(e.code);
       if (n >= 0) this.chosen = POWER_IDS[n]!;
       if (e.code === 'KeyF') this.pressCast(true);
       if (e.code === 'KeyE') this.pressBurst(true);
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyQ') this.pressDodge();
       if (e.code === 'KeyR' || e.code === 'Tab') { this.pressLock(); e.preventDefault(); }
     });
     window.addEventListener('keyup', (e) => {
@@ -70,7 +75,7 @@ export class Input {
     this.stickId = this.lookId = -1;
     this.touch.x = this.touch.y = 0;
     this.jumpHeld = this.jumpQueued = false;
-    this.castHeld = this.lock = false; this.burstAt = -1; this.burst = this.chosen = null;
+    this.castHeld = this.lock = false; this.dodge = 0; this.burstAt = -1; this.burst = this.chosen = null;
     this.stickEl.classList.remove('active');
   }
 
@@ -139,13 +144,14 @@ export class Input {
   /** How full the ring is, 0 to 1. */
   get charge() { return this.burstAt < 0 ? 0 : clamp((this.clock - this.burstAt - 0.12) / (HOLD - 0.12), 0, 1); }
   pressLock() { if (this.enabled) this.lock = true; }
+  pressDodge() { if (this.enabled) this.dodge = 0.16; }
   choose(id: PowerId) { if (this.enabled) this.chosen = id; }
   /** Looking about with a finger that started on a button. */
   drag(dx: number, dy: number) { this.lookX += dx; this.lookY += dy; this.lookIdle = 0; }
 
   /** Call once per frame before reading move. */
   poll(dt: number) {
-    this.lookIdle += dt; this.clock += dt;
+    this.lookIdle += dt; this.clock += dt; this.dodge -= dt;
     if (this.burstAt >= 0 && this.clock - this.burstAt >= HOLD) { this.burstAt = -1; this.burst = 'big'; }
     const k = (a: string, b: string) => (this.keys.has(a) || this.keys.has(b) ? 1 : 0);
     let x = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + this.touch.x;
@@ -154,9 +160,11 @@ export class Input {
     if (len > 1) { x /= len; y /= len; }
     this.move.x = x; this.move.y = y;
   }
-  takeLook() { const v = { x: this.lookX, y: this.lookY }; this.lookX = this.lookY = 0; return v; }
+  takeLook() { const v = { x: this.lookX * this.lookSpeed, y: this.lookY * this.lookSpeed }; this.lookX = this.lookY = 0; return v; }
   takeJump() { const v = this.jumpQueued; this.jumpQueued = false; return v; }
   takeBurst() { const v = this.burst; this.burst = null; return v; }
   takeChoice() { const v = this.chosen; this.chosen = null; return v; }
+  get wantsDodge() { return this.dodge > 0; }
+  dodged() { this.dodge = 0; }
   takeLock() { const v = this.lock; this.lock = false; return v; }
 }

@@ -7,6 +7,7 @@ import { FpsMeter } from './core/fps';
 import { Audio } from './core/audio';
 import { Hud } from './core/hud';
 import { Input, type PowerId } from './core/input';
+import { buzz } from './core/touch';
 import { damp, lerp } from './core/math';
 import { ResolutionScaler } from './core/resolution';
 import { PROFILES, loadSettings, saveSettings } from './core/settings';
@@ -17,6 +18,8 @@ import { Physics } from './physics';
 import { Player, type AirJump } from './player';
 import { Fx } from './powers/fx';
 import { Powers } from './powers/powers';
+import { DODGE, DODGE_WAIT } from './player';
+import { Wings } from './creature/wings';
 import { Landmarks } from './world/landmarks';
 import { PLACES, SPAWN, terrainHeight } from './world/layout';
 import { Floaters } from './world/floaters';
@@ -31,7 +34,9 @@ import { Water } from './world/water';
 import { WaveField } from './world/waves';
 
 /** What the second jump becomes in each element. */
-const AIR: Record<PowerId, AirJump> = { surge: { up: 1.1, dash: 0, count: 1 }, gale: { up: 1.28, dash: 0, count: 1 }, frost: { up: 0.95, dash: 0, count: 2 }, bolt: { up: 0.8, dash: 10, count: 1 } };
+const AIR: Record<PowerId, AirJump> = { surge: { up: 1.1, dash: 0, count: 1 }, gale: { up: 1.28, dash: 0, count: 1 }, frost: { up: 0.95, dash: 0, count: 2 }, bolt: { up: 0.8, dash: 10, count: 1 }, ember: { up: 1.2, dash: 5, count: 1 }, star: { up: 0.62, dash: 19, count: 1 } };
+/** Each element's own light, 0 to 1. */
+const TINT: Record<PowerId, [number, number, number]> = { surge: [0.45, 0.8, 1], gale: [0.7, 1, 0.82], frost: [0.76, 0.95, 1], bolt: [1, 0.9, 0.5], ember: [1, 0.55, 0.2], star: [0.7, 0.48, 1] };
 
 export class Game {
   settings = loadSettings();
@@ -56,9 +61,12 @@ export class Game {
   landmarks!: Landmarks;
   adventure!: Adventure;
   rain!: Rain;
+  wings!: Wings;
   audio?: Audio;
   /** Seconds that a heavy blow holds the world still. */
   hitStop = 0;
+  /** Seconds of slowed time earned by a well-timed dodge. */
+  focus = 0;
   paused = false;
   playing = false;
   private fps = new FpsMeter();
@@ -119,19 +127,22 @@ export class Game {
     this.fx = new Fx(this.scene);
     this.landmarks = new Landmarks(this.scene, this.physics, this.particles, grain);
     this.landmarks.onBounce.push((at) => { this.audio?.play('boing', at); this.creature.jump(1); });
-    this.creature = new Creature(this.scene);
+    this.creature = new Creature(this.scene); this.wings = new Wings(this.scene);
     this.powers = new Powers(this, { ferns, detail });
     this.ruins = new Ruins(this.scene, this.physics, this.particles, grain);
     this.powers.onHit.push((h) => this.ruins.hit(h));
     this.powers.aimables.push(() => this.looseBodies(), () => this.ruins.aimables());
     this.powers.onCast.push((id) => this.creature.play(id));
-    this.powers.onBurst.push((id) => { this.creature.play(id, true); this.audio?.play(({ surge: 'splashring', gale: 'updraft', frost: 'crystal', bolt: 'zap' } as const)[id]); });
+    this.powers.onBurst.push((id) => { this.creature.play(id, true); this.audio?.play(({ surge: 'splashring', gale: 'updraft', frost: 'crystal', bolt: 'zap', ember: 'flare', star: 'starfall' } as const)[id]); });
     this.rain = new Rain(this.scene);
     this.audio = new Audio();
     this.adventure = new Adventure(this, grain);
     this.hud.camera = this.camera.camera;
     this.choose('surge', true);
     this.powers.onCast.push((id) => this.audio?.play(id));
+    this.powers.onBoom = (at) => { this.audio?.play('boom', at); this.sky.flash(0.25); buzz(40); };
+    this.creature.onStep = (side, hard) => { this.audio?.play('step'); this.footfall(side, hard); };
+    this.creature.onStroke = (at) => this.particles.emit({ at: tmp.copy(at).setY(this.waves.sample(at.x, at.z).y + 0.05), count: 9, spread: 0.12, velocity: tmp2.copy(this.player.velocity).multiplyScalar(0.3).setY(1.9), scatter: 1.1, gravity: 10, life: 0.5, size: 0.14, look: 'drop', color: [0.86, 0.98, 1], alpha: 0.9 });
     this.powers.lightning.onStroke.push((at, first) => this.audio?.play(first ? 'strike' : 'restrike', at));
     this.powers.ice.onCreak.push((at, force) => this.audio?.play(force > 0.9 ? 'icebreak' : 'creak', at));
     this.powers.whirlwinds.onTear.push((t) => this.ruins.tear(t.at, 4.5));
@@ -183,7 +194,7 @@ export class Game {
   get weather() { return this.adventure.weather; }
 
   private applySettings() {
-    saveSettings(this.settings);
+    saveSettings(this.settings); buzz.on = this.settings.haptics; this.input.lookSpeed = this.settings.look;
     this.audio?.enable(this.settings.sound);
     this.creature.setOutline(this.profile.shadows);
     this.renderer.shadowMap.enabled = this.profile.shadows;
@@ -209,7 +220,7 @@ export class Game {
     this.last = now;
     if (this.fps.tick(raw)) {
       const i = this.renderer.info.render;
-      this.hud.fps(`${this.fps.fps.toFixed(0)} fps  ${this.fps.worst.toFixed(0)} ms\n${i.calls} draws ${(i.triangles / 1000).toFixed(0)}k tris`);
+      this.hud.fps(`${this.fps.fps.toFixed(0)} fps  ${this.fps.worst.toFixed(0)} ms  ${i.calls} draws ${(i.triangles / 1000).toFixed(0)}k tris`);
       if (this.adaptive && this.playing && !this.paused) {
         if (this.resolution.reading(this.fps.fps)) this.resize();
         if (this.resolution.exhausted && !this.advised && this.settings.quality === 'high') {
@@ -229,24 +240,26 @@ export class Game {
     this.input.poll(dt);
     const w = this.camera.toWorld(this.input.move.x, this.input.move.y);
     // Time thickens while you choose an element, and stops for a beat when something heavy lands.
-    this.hitStop -= dt;
-    this.slow = lerp(this.slow, this.hud.choosing ? 0.3 : 1, damp(14, dt));
+    this.hitStop -= dt; this.focus -= dt;
+    this.slow = lerp(this.slow, this.hud.choosing ? 0.3 : this.focus > 0 ? 0.38 : 1, damp(14, dt));
     const real = dt; dt *= this.hitStop > 0 ? 0.12 : this.slow;
     this.player.setIntent(w.x, w.z, this.input.takeJump(), this.input.jumpHeld);
     const pick = this.input.takeChoice(), burst = this.input.takeBurst(), { powers, adventure } = this;
     if (pick && pick !== powers.current) this.choose(pick);
     if (this.input.takeLock()) adventure.toggleLock();
     if (adventure.fallen) this.player.setIntent(0, 0, false, false);
+    if (this.input.wantsDodge && !adventure.fallen && this.tryDodge(w)) this.input.dodged();
     powers.hold(this.input.castHeld && !adventure.fallen);
     // A great power that is still gathering answers with the quick one instead.
     if (burst && !adventure.fallen && !(burst === 'big' && powers.cast(powers.current, w))) powers.burst();
     this.powers.update(dt);
     this.player.speedScale = powers.streaming ? 0.72 : 1;
-    this.hud.ability(powers.quick[powers.current], powers.ready[powers.current], this.input.charge);
+    this.hud.ability(powers.quick[powers.current], powers.ready[powers.current], this.input.charge, 1 - Math.max(0, this.player.dodgeWait) / DODGE_WAIT);
     this.physics.update(dt);
     this.player.interpolate();
     const { position, facing, velocity, motion } = this.player, slope = this.waves.sample(position.x, position.z);
     this.creature.update(dt, { position, facing, velocity, motion, ground: Math.max(terrainHeight(position.x, position.z), slope.y, this.living.footing(position.x, position.z, slope.y) ?? -99), slopeX: slope.nx, slopeZ: slope.nz, stream: powers.streaming, pitch: powers.pitch, watch: adventure.target?.position ?? adventure.interest });
+    this.wings.update(dt, motion === 'glide', this.creature, TINT[powers.current], velocity);
     this.camera.update(real, this.player.position, this.player.velocity, this.input.takeLook(), this.input.lookIdle, motion === 'air' || motion === 'glide', adventure.target?.position ?? null, this.creature.dip, !!powers.streaming);
     this.floaters.update();
     this.ruins.update(dt);
@@ -268,6 +281,30 @@ export class Game {
     this.sky.update(dt, this.physics.displayTime, this.player.position, this.camera.camera.position);
   }
 
+  /** Away from trouble: where the stick points, or a hop backwards. */
+  private tryDodge(w: { x: number; z: number }) {
+    const p = this.player, m = Math.hypot(w.x, w.z), x = m > 0.2 ? w.x / m : -Math.sin(p.facing), z = m > 0.2 ? w.z / m : -Math.cos(p.facing), from = p.motion;
+    if (!p.dodge(x, z)) return false;
+    if (m > 0.2 && p.aim === null) p.facing = Math.atan2(x, z);
+    this.creature.dodge(Math.atan2(x, z), m > 0.2 && p.aim === null, from === 'swim'); this.audio?.play(from === 'swim' || from === 'skim' ? 'splash' : 'dodge'); buzz(12);
+    this.trail = DODGE;
+    return true;
+  }
+  private trail = 0;
+  /** A blow passed through empty air. Time draws breath, and the element in hand with it. */
+  slipped() {
+    if (this.focus > 0) return;
+    this.focus = 0.75; this.powers.quick[this.powers.current] = 1; this.powers.ready[this.powers.current] = Math.min(1, this.powers.ready[this.powers.current] + 0.3);
+    this.audio?.play('slip'); this.hud.flash('Perfect dodge'); buzz(25);
+    this.fx.ring(this.player.position, 3.2, 0xffffff, 0.5);
+  }
+  private footfall(side: number, hard: number) {
+    const p = this.player;
+    if (p.slip || hard < 0.35 || this.settings.quality === 'low') return;
+    const c = Math.cos(p.facing), s = Math.sin(p.facing);
+    this.particles.emit({ at: tmp.set(p.position.x + c * side * 0.12, p.position.y - 0.84, p.position.z - s * side * 0.12), count: 2, spread: 0.08, velocity: tmp2.set(-s * 1.2, 0.7, -c * 1.2), scatter: 0.5, life: 0.45, size: 0.26 + hard * 0.12, grow: 1.3, look: 'mist', color: [0.84, 0.82, 0.68], alpha: 0.26 * hard });
+  }
+
   /** The element in hand gives the second jump its push. */
   private airBurst() {
     const p = this.player, at = tmp.copy(p.position).setY(p.position.y - 0.8), pt = this.particles;
@@ -275,6 +312,8 @@ export class Game {
       case 'surge': pt.emit({ at, count: 46, spread: 0.25, velocity: tmp2.set(0, -6, 0), scatter: 2.6, gravity: 9, life: 0.8, size: 0.16, look: 'drop', color: [0.8, 0.97, 1], alpha: 0.95 }); pt.emit({ at, count: 8, spread: 0.4, velocity: tmp2.set(0, -3, 0), scatter: 1.4, life: 0.9, size: 0.9, grow: 1.5, look: 'mist', color: [0.9, 0.99, 1], alpha: 0.4 }); break;
       case 'gale': for (let i = 0; i < 20; i++) { const a = i * 0.63; pt.emit({ at, count: 1, spread: 0.2, velocity: tmp2.set(Math.cos(a) * 5, -2.5, Math.sin(a) * 5), scatter: 0.6, life: 0.8, size: 0.7, grow: 1.5, look: 'mist', color: [0.9, 1, 0.94], alpha: 0.35 }); } this.fx.ring(at, 3, 0xc9ffe0, 0.45); break;
       case 'frost': pt.emit({ at, count: 30, spread: 0.45, velocity: tmp2.set(0, -1, 0), scatter: 3, gravity: 7, life: 0.9, size: 0.17, look: 'spark', color: [0.78, 0.96, 1], alpha: 1, glow: 0.9 }); this.fx.ring(at, 1.6, 0xbdefff, 0.5); break;
+      case 'ember': pt.emit({ at, count: 26, spread: 0.3, velocity: tmp2.set(0, -4, 0), scatter: 2.6, gravity: -3, life: 0.7, size: 0.95, grow: 0.4, look: 'flame', color: [1, 0.52, 0.15], alpha: 0.95, glow: 0.75 }); this.fx.ring(at, 2.4, 0xff9a4a, 0.4); break;
+      case 'star': pt.emit({ at, count: 34, spread: 0.4, scatter: 4, life: 0.7, size: 0.18, look: 'spark', color: [0.8, 0.62, 1], alpha: 1, glow: 1 }); pt.emit({ at, count: 4, spread: 0.2, scatter: 0.4, life: 0.45, size: 2, grow: -0.6, color: [0.4, 0.15, 0.95], alpha: 0.6, glow: 1 }); this.fx.ring(at, 2.6, 0xb58cff, 0.4); this.trail = 0.3; break;
       case 'bolt': pt.emit({ at, count: 30, spread: 0.3, velocity: tmp2.copy(p.velocity).multiplyScalar(-0.35), scatter: 5, gravity: 5, life: 0.5, size: 0.17, look: 'spark', color: [0.75, 0.9, 1], alpha: 1, glow: 1 }); this.fx.ring(at, 2.2, 0xffe89a, 0.35); break;
     }
   }
@@ -297,6 +336,13 @@ export class Game {
   /** Spray and splashes around the player. */
   private wake(dt: number) {
     const p = this.player, e = p.events;
+    if (this.trail > 0) {
+      this.trail -= dt;
+      const color = TINT[this.powers.current], wet = p.onWater;
+      this.particles.emit({ at: tmp.copy(p.position), count: 2, spread: 0.45, velocity: tmp2.copy(p.velocity).multiplyScalar(0.15), scatter: 0.6, life: 0.4, size: 0.6, grow: 0.4, look: 'mist', color, alpha: 0.32, glow: 0.5 });
+      this.particles.emit({ at: tmp, count: 2, spread: 0.5, velocity: tmp2, scatter: 1, life: 0.5, size: 0.13, look: 'spark', color, alpha: 1, glow: 1 });
+      if (p.motion === 'ground' && !p.slip || wet) this.particles.emit({ at: tmp.setY(tmp.y - 0.75), count: 2, spread: 0.3, velocity: tmp2.setY(wet ? 3 : 0.8), scatter: 1, gravity: wet ? 11 : 0, life: 0.6, size: wet ? 0.24 : 0.6, grow: 1.2, look: wet ? 'dot' : 'mist', color: wet ? [0.88, 0.97, 1] : [0.86, 0.81, 0.68], alpha: wet ? 0.8 : 0.35 });
+    }
     if (e.jumped) { this.creature.jump(e.jumped); if (e.jumped > 1) this.airBurst(); }
     const sea = this.waves.sample(p.position.x, p.position.z).y;
     if (e.splashed > 2) {

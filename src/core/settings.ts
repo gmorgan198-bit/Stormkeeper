@@ -1,9 +1,11 @@
 export type Quality = 'high' | 'low';
 
-export interface Settings { quality: Quality; sound: boolean; showFps: boolean }
+export interface Settings { quality: Quality; sound: boolean; showFps: boolean; haptics: boolean;
+  /** Size of the buttons, and speed of the view: 1 is normal. */
+  size: number; look: number }
 
 const KEY = 'stormkeeper.settings';
-const DEFAULTS: Settings = { quality: 'high', sound: true, showFps: true };
+const DEFAULTS: Settings = { quality: 'high', sound: true, showFps: true, haptics: true, size: 1, look: 1 };
 
 export interface QualityProfile {
   maxPixelRatio: number; shadows: boolean; waterSegments: number; debris: number; particles: number; grass: number;
@@ -21,6 +23,8 @@ export function loadSettings(): Settings {
   const forced = new URLSearchParams(location.search).get('quality');
   if (forced === 'low' || forced === 'high') s.quality = forced;
   if (s.quality !== 'low') s.quality = 'high';
+  const within = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && v >= lo && v <= hi ? v : 1);
+  s.size = within(s.size, 0.8, 1.25); s.look = within(s.look, 0.5, 2);
   return s;
 }
 

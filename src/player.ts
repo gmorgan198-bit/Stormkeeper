@@ -19,6 +19,10 @@ const DESCENT = 16.5, APEX = 9, CUT = 30;
 /** What the second jump does: how high, how hard it throws you forward, and how many you get. */
 export interface AirJump { up: number; dash: number; count: number }
 
+/** Seconds a dodge lasts, how long of that nothing can touch you, and how soon you can go again. */
+export const DODGE = 0.44, SAFE = 0.34, DODGE_WAIT = 0.85;
+const DODGE_SPEED = 20.5;
+
 /** Kinematic character: runs, double-jumps, glides, and skims over water at speed. */
 export class Player {
   position = new Vector3();
@@ -37,6 +41,11 @@ export class Player {
   airJump: AirJump = { up: 1, dash: 0, count: 1 };
   /** Standing on ice: quick, and a little slow to turn or stop. */
   slip = false;
+  /** Seconds left of a dodge, and until the next. */
+  rolling = 0;
+  dodgeWait = 0;
+  private way = { x: 0, z: 0 };
+  private airDodge = true;
   private control: RAPIER.KinematicCharacterController;
   private prev = new Vector3();
   private cur = new Vector3();
@@ -66,7 +75,7 @@ export class Player {
 
   place(p: Vector3) {
     this.cur.copy(p); this.prev.copy(p); this.position.copy(p);
-    this.velocity.set(0, 0, 0); this.impulse.set(0, 0, 0);
+    this.velocity.set(0, 0, 0); this.impulse.set(0, 0, 0); this.rolling = this.dodgeWait = 0;
     this.body.setTranslation(p, true);
   }
 
@@ -81,6 +90,17 @@ export class Player {
   get center() { return this.cur; }
   get speed() { return Math.hypot(this.velocity.x, this.velocity.z); }
   get onWater() { return this.motion === 'skim' || this.motion === 'swim'; }
+
+  /** Nothing can touch it in the first part of a dodge. */
+  get slippery() { return this.rolling > DODGE - SAFE; }
+  /** Throws itself out of the way, towards x, z (a unit vector). One in the air, then not again until it lands. */
+  dodge(x: number, z: number) {
+    const aloft = this.motion === 'air' || this.motion === 'glide';
+    if (this.dodgeWait > 0 || (aloft && !this.airDodge)) return false;
+    if (aloft) { this.airDodge = false; this.velocity.y = Math.max(this.velocity.y, 2.5); this.motion = 'air'; }
+    this.rolling = DODGE; this.dodgeWait = DODGE_WAIT; this.way.x = x; this.way.z = z;
+    return true;
+  }
 
   launch(up: number) { this.velocity.y = Math.max(this.velocity.y, up); this.motion = 'air'; this.coyote = 0; this.jumps = 1; this.thrown = true; }
 
@@ -116,6 +136,14 @@ export class Player {
     const a = (m > 0.05 ? accel : this.slip ? 11 : grounded ? 48 : water ? 10 : 8) * dt;
     if (d > 0) { const f = Math.min(1, a / d); v.x += dx * f; v.z += dz * f; }
 
+    // A dodge sets its own pace: quick out, easing into a run.
+    this.dodgeWait -= dt;
+    if (grounded || water) this.airDodge = true;
+    if (this.rolling > 0) {
+      const k = 1 - this.rolling / DODGE, pace = (DODGE_SPEED + (RUN * 0.8 - DODGE_SPEED) * k * k) * (wading || this.motion === 'swim' ? 0.72 : 1);
+      v.x = this.way.x * pace; v.z = this.way.z * pace; this.rolling = Math.max(0, this.rolling - dt);
+    }
+
     // Vertical motion
     this.buffer -= dt; this.coyote -= dt;
     if (grounded || water) { this.coyote = 0.12; this.jumps = 0; }
@@ -127,7 +155,7 @@ export class Player {
       this.motion = 'air'; this.events.jumped = this.jumps; this.thrown = false;
       if (!first && this.airJump.dash) { const on = this.wish.m > 0.1, a = on ? Math.atan2(this.wish.x, this.wish.z) : this.facing; this.impulse.x += Math.sin(a) * this.airJump.dash; this.impulse.z += Math.cos(a) * this.airJump.dash; }
     } else if (water) {
-      const skim = speed > SKIM_MIN;
+      const skim = speed > SKIM_MIN && !(this.rolling > 0 && this.motion === 'swim');
       if (wasAir) this.events.splashed = Math.max(this.events.splashed, Math.abs(v.y));
       if (skim) {
         v.y = seaRise + clamp((seaY - foot) * 11, -12, 16);
@@ -139,9 +167,9 @@ export class Player {
         this.motion = 'swim';
       }
     } else {
-      const glide = this.jumpHeld && v.y < -1 && !grounded;
+      const glide = this.jumpHeld && v.y < -1 && !grounded && this.rolling <= 0;
       const float = this.jumpHeld || this.thrown ? 1 - Math.min(1, Math.abs(v.y) / 3.2) : 0;
-      const pull = v.y > 0 ? (this.jumpHeld || this.thrown ? GRAVITY : CUT) : DESCENT;
+      const pull = this.rolling > 0 ? 7 : v.y > 0 ? (this.jumpHeld || this.thrown ? GRAVITY : CUT) : DESCENT;
       v.y -= (pull + (APEX - pull) * float) * dt;
       if (glide) v.y += (Math.max(v.y, -2.7) - v.y) * damp(9, dt);
       // The fall eases into its limit instead of hitting it.

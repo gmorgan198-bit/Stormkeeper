@@ -1,7 +1,7 @@
 # Stormkeeper
 
 A mobile-first 3D game for Android Chrome. Explore three storm-worn islands and clear out
-what has settled there, with water, wind, ice and lightning.
+what has settled there, with water, wind, ice, lightning, fire and space.
 
 ```
 npm ci
@@ -27,7 +27,8 @@ Left thumb moves, right thumb looks. At full tilt you skim over the sea. Hold ju
 | Big button, held | F | Pours the element in hand. Slide on the button to aim |
 | Star, tapped | E | A quick burst |
 | Star, held | E, held | The element's great power |
-| Small element button | 1 to 4 | Press and slide to choose an element |
+| Double arrow | Shift or Q | Dodge. Nothing can touch you in the first third of a second. Timed just as a blow lands, it slows time and readies your burst |
+| Small element button | 1 to 6 | Press and slide to choose an element |
 | Brackets, near a foe | R or Tab | Lock on |
 
 | Element | Held | Burst | Great power | Second jump |
@@ -36,7 +37,10 @@ Left thumb moves, right thumb looks. At full tilt you skim over the sea. Hold ju
 | Wind | Gale stream: shoves, and turns orbs around | Updraft: throws you and foes upward | Whirlwind | Skyward |
 | Ice | Frost breath: slows, freezes, makes a road on the sea | Crystal crown | Deep freeze | Ice steps, twice |
 | Lightning | Chain lightning: leaps between foes | Thunderclap: three bolts | Skybreaker | Flash dash |
+| Fire | Flame breath: burns, melts ice, lights grass | Flare: a ring of flame | Phoenix: a bird that seeks a foe and bursts | Flame leap |
+| Space | Star beam: makes foes heavy and slow | Falling stars: seven that seek | Black hole: drags everything in, then bursts | Blink |
 
-Elements mix. Soaked foes take more from lightning, frozen ones shatter under a burst, and whirlwinds take up water, frost and fire.
+Elements mix. Soaked foes take more from lightning, frozen ones shatter under a burst, whirlwinds take up water, frost and fire, and
+a black hole fed with fire ends as a supernova. Hurt a guardian enough and it staggers: that is the time to strike.
 
 On a computer: WASD, mouse drag and space.

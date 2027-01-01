@@ -127,6 +127,16 @@ export class Living {
     });
     return had;
   }
+  /** Heat takes ice off and dries the ground. Returns how much ice went. */
+  melt(x: number, z: number, r: number, amount: number) {
+    let gone = 0;
+    this.each(x, z, r, (k, near) => {
+      const had = this.ice[k]!;
+      this.ice[k] = Math.max(0, had - amount * (0.4 + near)); gone += Math.min(1, had) - Math.min(1, this.ice[k]!);
+      if (had <= 0) this.wet[k] = Math.max(0, this.wet[k]! - amount * 0.5);
+    });
+    return gone;
+  }
   soak(x: number, z: number, r: number, amount: number) {
     let doused = 0;
     this.each(x, z, r, (k, near) => {

@@ -3,6 +3,7 @@ import type { PowerId } from '../core/input';
 import { damp, lerp } from '../core/math';
 import type { Game } from '../game';
 import { FOOT } from '../player';
+import { buzz } from '../core/touch';
 import { reaches, type Hit, type Mark } from '../powers/powers';
 import { HEART, MAIN, PLACES, STORM, placeOf, terrainHeight } from '../world/layout';
 import type { Texture } from 'three';
@@ -54,14 +55,15 @@ export class Adventure {
     powers.onHit.push((h) => this.hit(h));
 
     const { foes, finds } = this;
-    foes.wind = (p, out) => { let best = 0; for (const t of powers.whirlwinds.live()) { const k = powers.whirlwinds.flow(t, p, air); if (k > best) { best = k; out.copy(air); } } return best; };
+    foes.wind = (p, out) => { let best = 0; for (const t of powers.whirlwinds.live()) { const k = powers.whirlwinds.flow(t, p, air); if (k > best) { best = k; out.copy(air); } } const pull = powers.hole.flow(p, air); if (pull > best) { best = pull; out.copy(air); } return best; };
     foes.burns = (p) => g.living.fireAt(p.x, p.z) > 0.35 && p.y - terrainHeight(p.x, p.z) < 2.6;
     foes.live = (p) => g.living.charged(p.x, p.z) || terrainHeight(p.x, p.z) < 0;
     foes.smite = (at) => { powers.lightning.smite(at); g.audio?.play('zap', at); };
     foes.strike = (n, from) => this.hurt(n, from);
     foes.onSound.push((s, at) => { g.audio?.play(s, at); if (s === 'slam') g.camera.shake = Math.max(g.camera.shake, 0.5 - g.player.position.distanceTo(at) * 0.02); });
     foes.onHurt.push((f, _d, big) => { if (big || Math.random() < 0.3) g.audio?.play('hitfoe', f.position); if (big) g.hitStop = Math.max(g.hitStop, 0.045); });
-    foes.onWake.push((f) => { if (f.breed.boss) { g.audio?.play('roar', f.position); hud.banner(f.breed.name, f.kind === 'murkmaw' ? 'Jump the rings of fire. Ice slows it.' : 'Keep moving. Send its orbs back with wind.'); } });
+    foes.onWake.push((f) => { if (f.breed.boss) { g.audio?.play('roar', f.position); hud.banner(f.breed.name, f.kind === 'murkmaw' ? 'Dodge its charge. Jump the rings of fire.' : 'Dodge as the circles fill. Wind returns its orbs.'); } });
+    foes.onDaze.push((f) => { g.audio?.play('stagger', f.position); g.hitStop = Math.max(g.hitStop, 0.09); if (f.breed.boss) { this.finds.drop(f.position, 1, 'heal'); hud.toast('Staggered! Strike now', 1.8); } });
     foes.onDeath.push((f) => this.slain(f));
     finds.onShard.push((_, at) => { g.audio?.play('shard', at); g.particles.emit({ at, count: 12, scatter: 3, life: 0.7, size: 0.16, look: 'spark', color: [0.55, 1, 0.95], alpha: 1, glow: 1 }); this.dirty = 1; this.grew(); });
     finds.onMote.push((kind, at) => { if (kind === 'heal') this.heal(1); g.audio?.play('shard', at); });
@@ -99,13 +101,15 @@ export class Adventure {
   /** Returns whether the blow landed. */
   hurt(n: number, from: Vector3) {
     const { g } = this;
-    if (this.safe > 0 || this.fallen > 0 || !g.playing) return false;
+    if (this.fallen > 0 || !g.playing) return false;
+    if (g.player.slippery) { g.slipped(); return false; }
+    if (this.safe > 0) return false;
     this.health = Math.max(0, this.health - n); this.safe = HURT_PAUSE; this.sinceHurt = 0;
     const p = g.player;
     p.impulse.add(away.subVectors(p.position, from).setY(0).normalize().multiplyScalar(7 + Math.min(n, 2) * 2));
     if (p.motion === 'ground') p.launch(4.5 + Math.min(n, 2));
     g.creature.hurt(); g.hud.hurt(); g.audio?.play('hurt'); g.camera.shake = Math.max(g.camera.shake, 0.35 + n * 0.12);
-    try { navigator.vibrate?.(n > 1 ? 60 : 30); } catch { /* not allowed */ }
+    buzz(n > 1 ? 60 : 30);
     if (this.health <= 0) { this.fallen = 2; this.foes.calm = true; this.target = null; g.hud.fade(true, 'The storm carries you back'); }
     return true;
   }

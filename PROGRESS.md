@@ -89,6 +89,20 @@ The island defence (milestone 5) is gone, as asked. The beacons, the timer and t
   Also new: idle habits, a somersault on the second jump, and a head that watches what is near.
 - Trees between you and the camera thin out.
 
+## Fire, space and dodging
+
+- **Two new elements**, open from the start, each with a stream, a burst, a great power and a second jump (see README). Fire burns on
+  after it lands, melts ice, lights grass and feeds whirlwinds. Starlight slows foes; a black hole pulls in foes, loose things and orbs.
+- **Dodge.** A roll on land, a tumble in the air (once per jump), a dive in water. It goes where the stick points, or backwards. Untouchable for 0.34 s,
+  ready again after 0.85 s. A blow avoided that way slows time for a moment and refills the burst.
+- **Guardians** are easier to read: a quarter longer to wind up, 13% less health, and after enough harm they stagger for 3 s, take a third
+  more damage and drop a healing spark.
+- **Animation.** A front crawl with body roll, high elbows and a flutter kick, and an upright tread when still. Gliding lies flat on sails of
+  light between arms and hips that fill with air and bank. Running has a longer arm drive, counter-turning shoulders, footfalls with weight, dust
+  and sound, and a proper skid to a stop. Powers are cast from a braced stance.
+- **Interface.** Dodge button, six-way wheel, button size, look speed and vibration settings, press and ready animations, a pale trail on
+  the guardian's bar, move names shown beside their buttons, and a goal that shrinks to an arrow after a few seconds.
+
 ## Problems met and what was done
 
 - three-pinata leaves small holes in the caps of cylinders. Each piece is convex, so its surface is rebuilt from the
@@ -107,13 +121,14 @@ From `npm run bench`, desktop Chromium with the CPU slowed 4x, game logic and ph
 
 | Scene | Median | 95th percentile | Worst |
 |---|---|---|---|
-| On the island | 2.3 ms | 3.1 ms | 4.0 ms |
-| Storm, giant wave and 12 foes | 2.7 ms | 3.9 ms | 10.2 ms |
-| Water stream at a crowd | 3.1 ms | 4.3 ms | 7.1 ms |
-| Chain lightning | 2.8 ms | 3.9 ms | 4.8 ms |
-| Ruins collapsing after a great bolt | 6.8 ms | 10.5 ms | 16.0 ms |
-| All four great powers at once | 4.0 ms | 6.8 ms | 11.3 ms |
-| Grass fire with two whirlwinds | 3.3 ms | 4.3 ms | 6.0 ms |
+| On the island | 2.5 ms | 3.3 ms | 4.9 ms |
+| Storm, giant wave and 12 foes | 2.8 ms | 4.2 ms | 11.8 ms |
+| Water stream at a crowd | 3.2 ms | 4.9 ms | 7.1 ms |
+| Chain lightning | 3.1 ms | 4.3 ms | 6.6 ms |
+| Flame breath and a black hole | 3.0 ms | 5.0 ms | 8.2 ms |
+| Ruins collapsing after a great bolt | 6.9 ms | 10.5 ms | 16.7 ms |
+| The first four great powers at once | 4.2 ms | 6.4 ms | 9.7 ms |
+| Grass fire with two whirlwinds | 3.4 ms | 4.5 ms | 6.7 ms |
 
 The speed of the test machine varies from day to day by up to three times, so compare rows with each other, not with older tables.
 
@@ -138,6 +153,7 @@ compressed, most of it the physics engine.
 - **Difficulty and balance with a person playing.** Tests check that each foe can hurt and be hurt, that slams can be dodged and that every
   path can be walked. They do not play a guardian fight from start to finish. Damage, health and timing are guesses.
 - **How the controls feel under real thumbs**: button sizes, the wheel, sliding on the big button to aim, and lock-on.
+- **Whether the new guardian tuning is right.** Tests check staggering, dodging and damage, not a whole fight.
 - **How the movement feels.** Poses were checked in still frames, not by watching it run at full speed.
 - **Saved progress** was tested by reloading, not across a browser update or with storage blocked.
 - **Automatic resolution scaling** is unit tested, but not seen reacting to a real slow GPU.

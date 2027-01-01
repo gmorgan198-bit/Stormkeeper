@@ -22,7 +22,9 @@ const FOLLOW = (b: BoneName): [rate: number, damping: number] => {
 const ARM = FOLLOW('armL');
 
 /** Poses for the big powers, then the quick ones; seconds each takes. */
-const CAST_TIME: Record<PowerId, number> = { surge: 1.9, gale: 1.4, frost: 1.9, bolt: 2.3 }, QUICK_TIME: Record<PowerId, number> = { surge: 0.62, gale: 0.6, frost: 0.66, bolt: 0.6 };
+const CAST_TIME: Record<PowerId, number> = { surge: 1.9, gale: 1.4, frost: 1.9, bolt: 2.3, ember: 1.6, star: 1.35 }, QUICK_TIME: Record<PowerId, number> = { surge: 0.62, gale: 0.6, frost: 0.66, bolt: 0.6, ember: 0.66, star: 0.62 };
+/** Seconds a tumble takes: on land, in the air, and through water. */
+const TUMBLE = 0.46, BARREL = 0.55;
 const FIDGETS = ['look', 'stretch', 'shake', 'bounce'] as const;
 
 export interface CreatureInput {
@@ -66,7 +68,19 @@ export class Creature {
   private cast: { id: PowerId; quick: boolean; age: number } | null = null;
   private held = 0;
   private heldId: PowerId = 'surge';
+  /** One full turn of the whole body: how far through, how long, and about which of its own axes. */
   private flip = 1;
+  private flipTime = 0.56;
+  private flipAxis = new Vector3(1, 0, 0);
+  private dodging: 'roll' | 'dive' | null = null;
+  private brace = 0;
+  private prone = 0;
+  private stroke = 0;
+  private gliding = 0;
+  /** A foot came down: which side, and how hard from 0 to 1. */
+  onStep: (side: number, hard: number) => void = () => {};
+  /** A hand entered the water. */
+  onStroke: (at: Vector3) => void = () => {};
   private idleFor = 0;
   private fidget: { kind: (typeof FIDGETS)[number]; age: number } | null = null;
   private tilt = new Quaternion();
@@ -81,7 +95,22 @@ export class Creature {
   }
 
   setOutline(on: boolean) { this.model.outline.visible = on; }
-  play(id: PowerId, quick = false) { this.cast = { id, quick, age: 0 }; }
+  play(id: PowerId, quick = false) {
+    this.cast = { id, quick, age: 0 }; this.turned = 0;
+    // A small dip first, to push off from.
+    if (this.motion === 'ground') this.bounce.kick(quick ? 2.6 : 1.6);
+  }
+  private turned = 0;
+  /** Throws itself towards yaw. forward: the body turns to face that way; otherwise it keeps facing and goes over sideways or back. */
+  dodge(yaw: number, forward: boolean, water: boolean) {
+    const rel = forward ? 0 : angleDelta(this.yaw, yaw);
+    this.dodging = water ? 'dive' : 'roll'; this.flip = 0; this.flipTime = water ? BARREL : TUMBLE; this.cast = null;
+    if (water) this.flipAxis.set(0, 0, 1); else this.flipAxis.set(Math.cos(rel), 0, -Math.sin(rel));
+    for (const b of BONES) this.from[b] = [...this.shown[b]];
+    this.blend = 0;
+  }
+  part(b: BoneName, out: Vector3) { return this.byName.get(b)!.getWorldPosition(out); }
+  grip(left: boolean, out: Vector3) { return this.byName.get(left ? 'foreL' : 'foreR')!.localToWorld(out.set(0, -0.36, 0)); }
   land(speed: number) {
     this.bounce.kick(Math.min(speed, 19) * 0.44);
     // The upper body keeps falling for a moment after the feet have stopped.
@@ -89,7 +118,7 @@ export class Creature {
     for (const [arm, , , s] of ARMS) this.springs[arm][2]!.kick(s * speed * 0.32);
   }
   /** count: 1 from the ground, more in the air. */
-  jump(count: number) { this.bounce.kick(-2.4); if (count > 1) this.flip = 0; }
+  jump(count: number) { this.bounce.kick(-2.4); if (count > 1) { this.flip = 0; this.flipTime = 0.56; this.flipAxis.set(1, 0, 0); this.dodging = null; } }
   hurt() { this.hurtTime = 0.4; this.springs.chest[0]!.kick(-9); this.springs.head[0]!.kick(-12); this.bounce.kick(1.6); }
   /** How low the landing has pushed it, for the camera. */
   get dip() { return this.bounce.value; }
@@ -108,7 +137,7 @@ export class Creature {
     }
     this.blend = Math.min(1, this.blend + dt / 0.16);
 
-    const dYaw = angleDelta(this.yaw, o.facing) * damp(15, dt);
+    const whirling = this.cast?.quick && this.cast.id === 'ember', dYaw = whirling ? 0 : angleDelta(this.yaw, o.facing) * damp(this.dodging ? 34 : 15, dt);
     this.yaw += dYaw;
     this.yawRate = lerp(this.yawRate, clamp(dYaw / dt, -9, 9), damp(10, dt));
     // Acceleration seen from the body: x to its left, z ahead.
@@ -116,13 +145,15 @@ export class Creature {
     this.last.copy(o.velocity);
     this.push.x = lerp(this.push.x, ax * c - az * s, k); this.push.z = lerp(this.push.z, ax * s + az * c, k);
 
-    const p = this.pose, ground = o.motion === 'ground';
+    const p = this.pose, ground = o.motion === 'ground' && !this.dodging;
+    this.brace = lerp(this.brace, this.held > 0.3 || this.cast ? 1 : 0, damp(11, dt)); this.gliding = o.motion === 'glide' ? this.gliding + dt : 0;
     for (const b of BONES) p[b][0] = p[b][1] = p[b][2] = 0;
     let hipY = HIP_HEIGHT, hipX = 0;
-    if (ground) [hipY, hipX] = this.stand(t, dt, speed, o);
-    else if (o.motion === 'skim') this.skate(speed, dt);
-    else if (o.motion === 'swim') this.swim(t, speed);
-    else if (o.motion === 'glide') this.glide(t);
+    if (this.dodging) hipY = this.tumble();
+    else if (ground) [hipY, hipX] = this.stand(t, dt, speed, o);
+    else if (o.motion === 'skim') this.skate(speed, dt, o);
+    else if (o.motion === 'swim') hipY = this.swim(t, speed, dt);
+    else if (o.motion === 'glide') this.glide(t, o);
     else this.air(o.velocity.y, t);
     this.tail(t, speed, o);
     this.watch(o);
@@ -137,7 +168,7 @@ export class Creature {
       this.plant(hips.position);
     } else {
       // Folded legs bring the hips down with them while skating; in the air the body hangs free.
-      if (o.motion === 'skim') {
+      if (o.motion === 'skim' && !this.dodging) {
         const reach = (thigh: number, shin: number) => THIGH * Math.cos(thigh) + SHIN * Math.cos(thigh + shin), lean = this.shown.hips[0];
         hipY = HIP_HEIGHT - (THIGH + SHIN - Math.max(reach(p.legL[0] + lean, p.shinL[0]), reach(p.legR[0] + lean, p.shinR[0])));
       }
@@ -153,15 +184,22 @@ export class Creature {
     const water = o.motion === 'skim' ? 0.6 : o.motion === 'swim' ? 0.35 : 0;
     n.set(o.slopeX * water, 1, o.slopeZ * water).normalize();
     this.tilt.slerp(q1.setFromUnitVectors(UP, n), damp(9, dt));
-    this.flip = Math.min(1, this.flip + dt / 0.56);
-    const root = this.model.mesh, spin = smoothstep(0, 1, this.flip) * Math.PI * 2;
+    this.flip = Math.min(1, this.flip + dt / this.flipTime);
+    if (this.flip >= 1 && this.dodging) {
+      // Out of it on the balls of the feet, with the weight still arriving.
+      for (const b of BONES) this.from[b] = [...this.shown[b]];
+      this.blend = 0; if (this.dodging === 'roll' && o.motion === 'ground') this.bounce.kick(3.4);
+      this.dodging = null;
+    }
+    const root = this.model.mesh, spin = (this.dodging ? lerp(this.flip, smoothstep(0, 1, this.flip), 0.6) : smoothstep(0, 1, this.flip)) * Math.PI * 2;
     root.quaternion.copy(this.tilt).multiply(q1.setFromEuler(eu.set(pitch, this.yaw, roll)));
     root.position.set(o.position.x, o.position.y - FOOT, o.position.z);
     if (this.flip < 1) {
       // A somersault turns about the middle of the body, not the feet.
       root.position.add(v.set(0, 0.95, 0).applyQuaternion(root.quaternion));
-      root.quaternion.multiply(q1.setFromAxisAngle(SIDE, spin));
+      root.quaternion.multiply(q1.setFromAxisAngle(this.flipAxis, spin));
       root.position.sub(v.set(0, 0.95, 0).applyQuaternion(root.quaternion));
+      if (this.dodging === 'roll') root.position.y += o.motion === 'ground' || o.motion === 'skim' ? 0.16 * Math.sin(Math.PI * Math.min(1, this.flip * 2.4)) - 0.3 * smoothstep(0.15, 0.5, this.flip) * (1 - smoothstep(0.72, 1, this.flip)) : 0;
     }
     // Squash and stretch keep the volume the same.
     const long = clamp(1 - sag * 0.42 + (ground ? 0 : clamp(Math.abs(o.velocity.y) - 3, 0, 14) * 0.0035), 0.84, 1.12), wide = 1 / Math.sqrt(long);
@@ -193,13 +231,18 @@ export class Creature {
     let hipY = 0.962 - b * 0.006, hipX = shift * 0.035 * still;
     const lie = o.position.y - FOOT, lay = (x: number, z: number) => { const c = Math.cos(this.yaw), s = Math.sin(this.yaw); return clamp(terrainHeight(o.position.x + x * c + z * s, o.position.z - x * s + z * c) - lie, -0.3, 0.3) * still; };
     const rest: [Foot, Foot] = [{ x: 0.185, y: 0, z: 0.05, pitch: 0 }, { x: -0.175, y: 0, z: -0.07, pitch: 0 }];
+    // Braced: one foot forward, one back, and the weight low between them.
+    const wide = this.brace * still;
+    rest[0].z += 0.27 * wide; rest[0].x += 0.03 * wide; rest[1].z -= 0.25 * wide; rest[1].x -= 0.05 * wide; rest[1].pitch += 0.22 * wide; hipY -= 0.085 * wide; p.hips[1] -= 0.3 * wide; p.chest[1] += 0.3 * wide; hipX *= 1 - wide;
     if (still > 0.05 && Math.abs(terrainHeight(o.position.x, o.position.z) - lie) < 0.4) { for (const f of rest) f.y = lay(f.x, f.z); hipY += Math.min(rest[0].y, rest[1].y, 0); }
     if (this.cheer && still > 0.9) this.victory(t);
     else this.fidgets(dt, still > 0.95 && !this.cast && this.held < 0.05 && !o.watch, rest);
 
     // Moving: each foot is set down ahead, stays where it is while the body passes over, then swings through.
     const duty = lerp(0.62, 0.3, k), cycle = lerp(1.5, 4.9, smoothstep(1.5, 13, speed)), half = (cycle * duty) / 2, beat = (speed / cycle) * Math.PI * 2;
+    const before = this.phase;
     this.phase = (this.phase + (speed / cycle) * dt) % 1;
+    if (go > 0.5) for (const [i, side] of [[0, 1], [0.5, -1]] as const) if ((before + i) % 1 > (this.phase + i) % 1) { this.bounce.kick(lerp(0.12, 0.62, k)); this.springs.chest[2]!.kick(side * 0.5 * k); this.onStep(side, k); }
     const way = speed > 0.3 ? angleDelta(this.yaw, Math.atan2(o.velocity.x, o.velocity.z)) : 0, wx = Math.sin(way), wz = Math.cos(way);
     LEGS.forEach(([, , , side], i) => {
       const ph = (this.phase + (i ? 0.5 : 0)) % 1, f = this.feet[i as 0 | 1], r = rest[i as 0 | 1];
@@ -217,17 +260,24 @@ export class Creature {
     });
     // Springs answer late, so swings that ride on them start early.
     const swing = (lag: number) => Math.cos((this.phase + (0.5 - duty) * 0.5) * Math.PI * 2 + lag) * go, arms = swing(springLag(beat, ...ARM)), body = swing(springLag(beat, 22, 0.75)), face = wz;
-    p.hips[0] += (0.05 + 0.2 * k) * go; p.spine[0] += (0.03 + 0.13 * k) * go; p.chest[0] += (0.02 + 0.1 * k) * go;
-    p.neck[0] -= 0.12 * k; p.head[0] -= (0.04 + 0.27 * k) * go;
-    p.hips[1] += clamp(way, -0.7, 0.7) * go * 0.7 - body * face * lerp(0.13, 0.22, k); p.chest[1] += body * face * lerp(0.2, 0.36, k) - clamp(way, -0.7, 0.7) * go * 0.45; p.head[1] -= body * face * 0.14 + clamp(way, -0.7, 0.7) * go * 0.25;
+    p.hips[0] += (0.05 + 0.25 * k) * go; p.spine[0] += (0.03 + 0.15 * k) * go; p.chest[0] += (0.02 + 0.12 * k) * go;
+    p.neck[0] -= 0.16 * k; p.head[0] -= (0.04 + 0.33 * k) * go;
+    p.hips[1] += clamp(way, -0.7, 0.7) * go * 0.7 - body * face * lerp(0.13, 0.25, k); p.chest[1] += body * face * lerp(0.2, 0.46, k) - clamp(way, -0.7, 0.7) * go * 0.45; p.head[1] -= body * face * 0.14 + clamp(way, -0.7, 0.7) * go * 0.25;
     p.hips[2] += Math.sin(this.phase * Math.PI * 2) * 0.06 * go; p.spine[2] -= Math.sin(this.phase * Math.PI * 2) * 0.05 * go;
     for (const [arm, fore, hand, s] of ARMS) {
       const a = arms * s * face;
-      p[arm][0] += (lerp(0.06, 0.42, k) + a * lerp(0.5, 0.95, k)) * (go > 0 ? 1 : 0) * go; p[arm][2] += s * lerp(0.13, 0.26, k) * go; p[arm][1] -= s * 0.12 * go;
-      p[fore][0] += (lerp(-0.45, -1.05, k) + a * 0.3) * go; p[hand][0] += 0.2 * k;
+      p[arm][0] += (lerp(0.06, 0.48, k) + a * lerp(0.5, 1.12, k)) * (go > 0 ? 1 : 0) * go; p[arm][2] += s * lerp(0.13, 0.26, k) * go; p[arm][1] -= s * 0.12 * go;
+      p[fore][0] += (lerp(-0.45, -1.22, k) + a * lerp(0.3, 0.48, k)) * go; p[arm][1] -= s * Math.max(0, -a) * 0.3 * k; p[hand][0] += (0.2 - a * 0.22) * k;
+    }
+    // Pulling up: the hips drop back, the heels dig in and the arms come up for balance.
+    const brake = clamp((-this.push.z - 14) / 34, 0, 1) * smoothstep(1.5, 6, speed);
+    if (brake > 0.01) {
+      p.hips[0] -= 0.42 * brake; p.spine[0] -= 0.1 * brake; p.head[0] += 0.3 * brake; hipX *= 1 - brake;
+      for (const [arm, fore, , s] of ARMS) { p[arm][0] = lerp(p[arm][0], -0.75, brake); p[arm][2] = lerp(p[arm][2], s * 0.75, brake); p[fore][0] = lerp(p[fore][0], -0.5, brake); }
+      for (const f of this.feet) { f.z += 0.24 * brake; f.pitch -= 0.32 * brake; }
     }
     // Lowest in the middle of each step when running, highest when walking.
-    hipY = lerp(hipY, lerp(0.95, 0.9, k) - lerp(-0.014, 0.055, k) * Math.cos((this.phase - duty / 2) * Math.PI * 4 + springLag(beat * 2, 34, 0.9)), go);
+    hipY = lerp(hipY, lerp(0.95, 0.9, k) - lerp(-0.014, 0.062, k) * Math.cos((this.phase - duty / 2) * Math.PI * 4 + springLag(beat * 2, 34, 0.9)), go);
     return [hipY, hipX];
   }
 
@@ -260,7 +310,7 @@ export class Creature {
     else if (f.age - dt < 0.3 && f.age >= 0.3 || f.age - dt < 0.85 && f.age >= 0.85) this.bounce.kick(1.7);
   }
 
-  private skate(speed: number, dt: number) {
+  private skate(speed: number, dt: number, o: CreatureInput) {
     const p = this.pose, rate = lerp(3.2, 5.4, smoothstep(7, 17, speed));
     this.phase = (this.phase + (dt * rate) / (Math.PI * 2)) % 1;
     const f = this.phase * Math.PI * 2, w = Math.sin(f), a = Math.max(0, w), b = Math.max(0, -w), u = Math.sin(f + springLag(rate, 22, 0.75)), arms = Math.sin(f + springLag(rate, ...ARM));
@@ -268,23 +318,62 @@ export class Creature {
     p.legL[0] = -0.95 + b * 1.0; p.shinL[0] = 1.05 - b * 0.45; p.legL[2] = 0.12 + b * 0.32; p.footL[0] = -0.3 + b * 0.5;
     p.legR[0] = -0.95 + a * 1.0; p.shinR[0] = 1.05 - a * 0.45; p.legR[2] = -0.12 - a * 0.32; p.footR[0] = -0.3 + a * 0.5;
     for (const [arm, fore, , s] of ARMS) { p[arm][0] = 0.55 + arms * s * 0.6; p[arm][2] = s * 0.5; p[fore][0] = -0.45 + arms * s * 0.2; }
+    // In a hard turn the inside hand reaches down to the water.
+    const carve = clamp(this.push.x * 0.016, -1, 1) * smoothstep(8, 14, Math.hypot(o.velocity.x, o.velocity.z));
+    for (const [arm, fore, , s] of ARMS) { const down = Math.max(0, carve * s), up = Math.max(0, -carve * s); p[arm][2] += s * (0.55 * down + 0.8 * up); p[arm][0] = lerp(p[arm][0], 0.1, Math.max(down, up)); p[fore][0] = lerp(p[fore][0], -0.1, down); }
   }
 
-  private swim(t: number, speed: number) {
-    const p = this.pose, k = smoothstep(1, 5, speed), f = t * 5;
-    p.hips[0] = 0.12 + k * 0.7; p.spine[0] = 0.1; p.neck[0] = -0.15 * k; p.head[0] = -0.1 - k * 0.45; p.chest[1] = Math.sin(t * 3.2) * 0.2 * k; p.hips[2] = Math.sin(t * 1.3) * 0.05;
-    LEGS.forEach(([leg, shin, foot], i) => { const off = i * Math.PI; p[leg][0] = -0.25 + Math.sin(f + off) * 0.4; p[shin][0] = 0.5 + Math.cos(f + off) * 0.3; p[foot][0] = 0.6; });
-    for (const [arm, fore, , s] of ARMS) {
-      const c = t * 3.2 + (s > 0 ? 0 : Math.PI);
-      p[arm][0] = lerp(-0.7, -1.6 + Math.sin(c) * 0.9, k); p[arm][2] = s * lerp(0.75 + Math.sin(t * 2.6) * 0.25, 0.35 + Math.cos(c) * 0.25, k); p[fore][0] = -0.35;
+  /** Treads water upright, or stretches out into a front crawl that rolls from side to side. Returns the hips' height. */
+  private swim(t: number, speed: number, dt: number) {
+    const p = this.pose, k = smoothstep(0.6, 2.9, speed), rate = lerp(0.7, 1.25, smoothstep(2, 6, speed)), old = this.stroke;
+    this.stroke = (this.stroke + dt * rate) % 1;
+    const roll = -Math.sin(this.stroke * Math.PI * 2) * 0.5 * k;
+    p.hips[0] = lerp(0.1 + Math.sin(t * 1.3) * 0.04, 1.42, k); p.hips[1] = roll; p.hips[2] = Math.sin(t * 1.1) * 0.05 * (1 - k);
+    p.spine[0] = 0.06 * k; p.spine[1] = roll * 0.25; p.chest[1] = roll * 0.35; p.chest[0] = 0.04 * k; p.neck[0] = -0.34 * k; p.head[0] = lerp(-0.08, -0.84, k);
+    // The face stays level, and turns out for a breath every other stroke.
+    p.head[1] = -roll * 1.3 + Math.max(0, Math.sin(this.stroke * Math.PI * 2 - 0.5)) * 0.5 * k;
+    LEGS.forEach(([leg, shin, foot, s], i) => {
+      const egg = t * 4.4 + i * Math.PI, kick = t * 13 + i * Math.PI;
+      p[leg][0] = lerp(-0.62 + Math.sin(egg) * 0.34, 0.02 + Math.sin(kick) * 0.24, k); p[leg][2] = s * lerp(0.28 + Math.cos(egg) * 0.16, 0.03, k);
+      p[shin][0] = lerp(0.95 + Math.cos(egg) * 0.4, 0.16 + Math.max(0, Math.sin(kick - 1.1)) * 0.34, k); p[foot][0] = lerp(0.35, 0.85 + Math.sin(kick - 0.6) * 0.2, k);
+    });
+    for (const [arm, fore, hand, s] of ARMS) {
+      const c = (this.stroke + (s > 0 ? 0 : 0.5)) % 1, was = (old + (s > 0 ? 0 : 0.5)) % 1, scull = t * 3.4;
+      // First half: catch and pull under the body. Second half: elbow high, over the water, and reach.
+      const pull = smoothstep(0.03, 0.5, c), back = smoothstep(0.5, 0.97, c), lift = Math.sin(Math.PI * clamp((c - 0.5) * 2, 0, 1)), dig = Math.sin(Math.PI * clamp(c * 2, 0, 1));
+      p[arm][0] = lerp(-0.72 + Math.sin(scull) * 0.1, lerp(lerp(-2.95, 0.12, pull), -2.95, back), k); p[arm][2] = s * lerp(0.72 + Math.sin(scull + s) * 0.34, 0.12 + lift * 0.85 - dig * 0.12, k);
+      p[fore][0] = lerp(-0.55 - Math.cos(scull) * 0.15, -0.1 - lift * 1.15 - dig * 0.6, k); p[hand][0] = lerp(0.1 + Math.cos(scull) * 0.3, -0.15 + back * 0.3, k);
+      if (k > 0.5 && c < was) this.onStroke(this.grip(s > 0, palm));
     }
+    return HIP_HEIGHT + 0.34 * k;
   }
 
-  private glide(t: number) {
-    const p = this.pose, w = Math.sin(t * 6) * 0.05, bank = clamp(this.push.x * 0.012, -0.35, 0.35);
-    p.hips[0] = 0.55; p.spine[0] = 0.12; p.neck[0] = -0.2; p.head[0] = -0.4; p.spine[2] = Math.sin(t * 1.4) * 0.05;
-    for (const [arm, fore, hand, s] of ARMS) { p[arm][2] = s * (1.35 + w + Math.sin(t * 1.9 + s) * 0.08) + bank; p[arm][0] = 0.3; p[fore][0] = -0.15; p[fore][2] = s * 0.12; p[hand][2] = s * (0.15 + w * 2); }
-    p.legL[0] = 0.12 + w + Math.sin(t * 2.3) * 0.08; p.shinL[0] = 0.4; p.footL[0] = 0.7; p.legR[0] = 0.3 - w - Math.sin(t * 2.3) * 0.08; p.shinR[0] = 0.55; p.footR[0] = 0.7;
+  /** Laid out on the air: a flare as it catches, then long small corrections, one shoulder dipping into each turn. */
+  private glide(t: number, o: CreatureInput) {
+    const p = this.pose, fast = smoothstep(3, 12, Math.hypot(o.velocity.x, o.velocity.z)), flare = 1 - smoothstep(0, 0.4, this.gliding), gust = Math.sin(t * 2.1) * 0.5 + Math.sin(t * 3.7 + 1) * 0.3 + Math.sin(t * 9) * 0.12, bank = clamp(this.push.x * 0.016 + this.yawRate * 0.08, -0.5, 0.5), flat = lerp(0.62, 1.12, fast) - flare * 0.5;
+    p.hips[0] = flat + gust * 0.03; p.hips[1] = bank * 0.25; p.spine[0] = -0.06 - flare * 0.2; p.chest[0] = -0.1; p.chest[1] = bank * 0.2; p.spine[2] = Math.sin(t * 1.4) * 0.04; p.neck[0] = -0.3; p.head[0] = -flat * 0.52; p.head[1] = bank * 0.5;
+    for (const [arm, fore, hand, s] of ARMS) {
+      const dip = bank * s;
+      p[arm][2] = s * (1.42 + gust * 0.06 + flare * 0.4 - dip * 0.55); p[arm][0] = 0.16 - dip * 0.25 - flare * 0.5; p[arm][1] = s * 0.1; p[fore][0] = -0.16 - Math.max(0, dip) * 0.4; p[fore][2] = s * (0.08 + gust * 0.07); p[hand][2] = s * (0.1 + gust * 0.22); p[hand][0] = -0.12 + gust * 0.1;
+    }
+    LEGS.forEach(([leg, shin, foot, s]) => { const drift = Math.sin(t * 2.3 + s) * 0.07; p[leg][0] = 0.04 + drift + flare * 0.3; p[leg][2] = s * (0.07 + Math.abs(bank) * 0.12); p[shin][0] = 0.22 - drift + flare * 0.4; p[foot][0] = 0.9; });
+  }
+
+  /** Dodging: dive, curl, open out. In water: arms to a point and a whip of both legs. Returns the hips' height. */
+  private tumble() {
+    const p = this.pose, f = this.flip;
+    if (this.dodging === 'dive') {
+      const whip = Math.sin(f * Math.PI * 3);
+      p.hips[0] = 1.3 + whip * 0.16; p.spine[0] = -whip * 0.14; p.chest[0] = -whip * 0.1; p.head[0] = -0.35;
+      for (const [arm, fore, , s] of ARMS) { p[arm][0] = -3.02; p[arm][2] = -s * 0.1; p[fore][0] = -0.05; }
+      for (const [leg, shin, foot] of LEGS) { p[leg][0] = whip * 0.34; p[shin][0] = 0.16 + Math.max(0, -whip) * 0.5; p[foot][0] = 1; }
+      return HIP_HEIGHT + 0.32;
+    }
+    const curl = smoothstep(0.08, 0.34, f) * (1 - smoothstep(0.66, 0.98, f)), reach = 1 - smoothstep(0.05, 0.3, f), open = smoothstep(0.66, 1, f);
+    p.hips[0] = 0.25 * reach + 0.35 * curl; p.spine[0] = 0.15 + 0.6 * curl; p.chest[0] = 0.1 + 0.42 * curl; p.neck[0] = 0.25 * curl; p.head[0] = -0.3 * reach + 0.45 * curl;
+    for (const [arm, fore, hand, s] of ARMS) { p[arm][0] = -2.2 * reach - 1.15 * curl - 0.45 * open; p[arm][2] = s * (0.2 * reach + 0.12 * curl + 0.8 * open); p[fore][0] = -0.25 * reach - 1.75 * curl - 0.6 * open; p[hand][0] = -0.3 * reach; }
+    LEGS.forEach(([leg, shin, foot, s]) => { p[leg][0] = (s > 0 ? -0.5 : 0.55) * reach - 2.05 * curl + (s > 0 ? -0.95 : -0.1) * open; p[shin][0] = 0.5 * reach + 2.2 * curl + (s > 0 ? 0.95 : 0.65) * open; p[foot][0] = 0.5 * (1 - open); });
+    return HIP_HEIGHT;
   }
 
   /** Up with one knee leading, a loose tuck over the top, then legs reaching for the ground. */
@@ -307,12 +396,14 @@ export class Creature {
 
   /** A travelling wave, bent by turning, speeding up, rising and falling. */
   private tail(t: number, speed: number, o: CreatureInput) {
+    // Lying flat, it streams out behind the legs instead of standing up from the back.
+    this.prone = o.motion === 'glide' || this.dodging === 'dive' ? 1 : o.motion === 'swim' ? smoothstep(0.6, 2.9, speed) : 0;
     const run = smoothstep(2, 13, speed), swim = o.motion === 'swim' ? 1 : 0, drag = clamp(this.yawRate * 0.045, -0.3, 0.3), lift = clamp(-o.velocity.y * 0.016, -0.14, 0.2) * (o.motion === 'ground' ? 0 : 1) + clamp(-this.push.z * 0.0016, -0.08, 0.08);
     TAILS.forEach((b, i) => {
       const reach = 0.55 + i * 0.14;
       this.pose[b][1] = Math.sin(t * lerp(1.7, 7, Math.max(run, swim * 0.6)) - i * 0.6) * lerp(0.12, 0.1, run) * reach + drag * reach - (i === 0 ? this.pose.hips[1] * 0.7 : 0);
       // Undo the forward lean of the hips so that the tail balances the body.
-      this.pose[b][0] = 0.1 * run * (o.motion === 'swim' ? 0.4 : 1) + Math.sin(t * 1.2 - i * 0.4) * 0.03 + lift * reach + (i === 0 ? this.pose.hips[0] * 0.8 : 0);
+      this.pose[b][0] = 0.1 * run * (o.motion === 'swim' ? 0.4 : 1) + Math.sin(t * 1.2 - i * 0.4) * 0.03 + lift * reach + (i === 0 ? this.pose.hips[0] * 0.8 * (1 - this.prone) : 0) - this.prone * ([0.5, 0.3, 0.14][i] ?? 0);
     });
   }
 
@@ -339,6 +430,10 @@ export class Creature {
       case 'surge': set('armR', -1.62 - lean + aim + kick, 0.25, 0.12); set('foreR', -0.06, 0, 0); set('handR', -0.5, 0, 0); set('armL', -1.05 - lean + aim, -0.5, -0.3); set('foreL', -0.95, 0, 0); set('chest', 0.06, 0.22, 0); break;
       case 'gale': for (const [arm, fore, hand, s] of ARMS) { set(arm, -1.5 - lean + aim + kick * s, 0, s * 0.1); set(fore, -0.16, 0, 0); set(hand, -0.6, 0, 0); } set('chest', 0.1, 0, 0); break;
       case 'frost': for (const [arm, fore, hand, s] of ARMS) { set(arm, -1.25 - lean + aim + kick * 0.6, s * -0.2, s * -0.12); set(fore, -0.5, 0, 0); set(hand, -0.7, 0, 0); } set('chest', 0.2, 0, 0); this.pose.head[0] += 0.12 * this.held; break;
+      // One palm out, the other hand holding that wrist steady against the push.
+      case 'ember': set('armR', -1.62 - lean + aim + kick * 1.6, 0.18, 0.06); set('foreR', -0.1, 0, 0); set('handR', -1.1, 0, 0); set('armL', -1.28 - lean + aim + kick, -0.75, -0.25); set('foreL', -0.85, 0, 0); set('chest', 0.16, 0.24, 0); this.pose.spine[0] += 0.1 * this.held; break;
+      // An archer's line: one arm along the beam, the other drawn back.
+      case 'star': set('armR', -1.62 - lean + aim + kick * 0.4, 0.3, 0.05); set('foreR', -0.03, 0, 0); set('armL', -1.1 - lean, 0.5, 1.15); set('foreL', -2.0 + kick, 0, 0); set('chest', -0.04, 0.62, 0); this.pose.head[1] -= 0.4 * this.held; break;
       case 'bolt': set('armR', -1.66 - lean + aim + kick * 2, 0.2, 0.08); set('foreR', -0.05 + kick, 0, 0); set('armL', 0.55, 0, 0.75); set('foreL', -1.3, 0, 0); set('chest', 0.02, 0.4, 0); break;
     }
   }
@@ -371,6 +466,18 @@ export class Creature {
         if (slam > 0.5) this.bounce.value = Math.max(this.bounce.value, lerp(0, 0.36, 1 - smoothstep(0.7, 0.95, a)));
         break;
       }
+      case 'ember': { // Gathers low, raises the fire overhead on open arms, then throws the bird forward.
+        const rise = smoothstep(0.08, 0.8, t), go = smoothstep(0.92, 1.1, t), beat = Math.sin(t * 9) * 0.14 * rise * (1 - go);
+        for (const [arm, fore, hand, s] of ARMS) { set(arm, lerp(lerp(0.35, -2.55, rise), -1.5, go), 0, s * (lerp(lerp(0.3, 1.0, rise), 0.12, go) + beat)); set(fore, lerp(lerp(-1.3, -0.35, rise), -0.05, go), 0, 0); set(hand, lerp(0, -0.9, go), 0, 0); }
+        set('chest', lerp(lerp(0.45, -0.34, rise), 0.34, go), 0, 0); set('spine', lerp(lerp(0.3, -0.16, rise), 0.3, go), 0, 0); set('head', lerp(lerp(0.3, -0.5, rise), -0.2, go), 0, 0);
+        if (t - dt < 0.95 && t >= 0.95) this.bounce.kick(3); break;
+      }
+      case 'star': { // Holds the sky between two palms, squeezes it small, and pushes it away.
+        const press = smoothstep(0.1, 0.62, t), wind = smoothstep(0.55, 0.7, t) * (1 - smoothstep(0.72, 0.82, t)), go = smoothstep(0.72, 0.86, t), shake = Math.sin(t * 60) * 0.03 * press * (1 - go);
+        for (const [arm, fore, hand, s] of ARMS) { set(arm, lerp(lerp(-1.2, -0.95, press) + wind * 0.5, -1.58, go) + shake, 0, s * lerp(lerp(0.95, 0.02, press), 0.08, go)); set(fore, lerp(lerp(-0.5, -1.15, press), -0.04, go), 0, 0); set(hand, lerp(-0.3, -1.1, go), 0, 0); }
+        set('chest', lerp(0.25 * press - wind * 0.2, 0.3, go), 0, 0); set('spine', lerp(0.12, 0.28, go), 0, 0); set('head', lerp(0.15, -0.15, go), 0, 0);
+        if (t - dt < 0.75 && t >= 0.75) this.bounce.kick(3.4); break;
+      }
       case 'bolt': { // Reach for the cloud, shaking with the charge, then bring the arm down with the stroke.
         const down = smoothstep(1.3, 1.42, t), shake = Math.sin(t * 70) * 0.04 * smoothstep(0.2, 1.2, t) * (1 - down);
         set('armR', lerp(-2.95, -1.5, down) + shake, 0, -0.08 + shake); set('foreR', -0.06, 0, 0); set('armL', 0.5, 0, 0.55); set('foreL', -1.2, 0, 0);
@@ -386,9 +493,14 @@ export class Creature {
       case 'surge': for (const [arm, fore, , s] of ARMS) { set(arm, lerp(-0.9, -0.35, snap), 0, s * lerp(-0.3, 1.5, snap)); set(fore, lerp(-1.6, -0.1, snap), 0, 0); } set('chest', lerp(0.35, -0.2, snap), 0, 0); set('head', lerp(0.3, -0.2, snap), 0, 0); break;
       case 'gale': for (const [arm, fore, , s] of ARMS) { set(arm, lerp(0.7, -2.7, snap), 0, s * 0.35); set(fore, lerp(-0.6, -0.15, snap), 0, 0); } set('chest', lerp(0.3, -0.28, snap), 0, 0); set('head', lerp(0.2, -0.4, snap), 0, 0); break;
       case 'frost': for (const [arm, fore, , s] of ARMS) { set(arm, lerp(-2.4, -0.5, snap), 0, s * lerp(0.3, 0.55, snap)); set(fore, lerp(-0.9, -0.2, snap), 0, 0); } set('spine', lerp(-0.1, 0.5, snap), 0, 0); set('chest', lerp(-0.2, 0.3, snap), 0, 0); break;
+      case 'ember': { // Spins on the spot, arms flung wide.
+        const spun = smoothstep(0.04, 0.62, a) * Math.PI * 2; this.yaw += spun - this.turned; this.turned = spun;
+        for (const [arm, fore, , s] of ARMS) { set(arm, lerp(-1.3, -0.25, snap), 0, s * lerp(-0.35, 1.45, snap)); set(fore, lerp(-1.9, -0.12, snap), 0, 0); } set('chest', lerp(0.4, -0.22, snap), 0, 0); set('head', lerp(0.35, -0.2, snap), 0, 0); break;
+      }
+      case 'star': set('armR', lerp(-3.0, -1.45, smoothstep(0.42, 0.56, a)), lerp(-0.3, 0.2, snap), -0.05 + Math.sin(a * 16) * 0.18 * (1 - smoothstep(0.4, 0.5, a))); set('foreR', lerp(-0.5, -0.04, snap), 0, 0); set('armL', -0.2, 0, 0.85); set('foreL', -0.9, 0, 0); set('chest', lerp(-0.24, 0.16, smoothstep(0.42, 0.56, a)), lerp(-0.3, 0.3, snap), 0); set('head', lerp(-0.4, -0.05, smoothstep(0.4, 0.55, a)), 0, 0); break;
       case 'bolt': set('armR', lerp(-2.9, -1.3, snap), 0, -0.1); set('foreR', -0.05, 0, 0); set('armL', 0.7, 0, 0.7); set('foreL', -1.1, 0, 0); set('chest', lerp(-0.25, 0.28, snap), lerp(-0.5, 0.3, snap), 0); break;
     }
   }
 }
-const UP = new Vector3(0, 1, 0), SIDE = new Vector3(1, 0, 0);
+const UP = new Vector3(0, 1, 0);
 const palm = new Vector3(), v = new Vector3(), v2 = new Vector3(), n = new Vector3(), back = new Vector3(), anchor = new Vector3(), core = new Vector3(), q1 = new Quaternion(), q2 = new Quaternion(), eu = new Euler(0, 0, 0, 'YXZ'), eu2 = new Euler();

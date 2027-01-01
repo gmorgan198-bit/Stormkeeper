@@ -1,11 +1,11 @@
 # Stormkeeper: plan
 
 A mobile-first 3D game for Android Chrome. You play the Stormkeeper, a fast, finned, scarf-trailing
-guardian construct, and explore a small island chain with water, wind, ice and lightning.
+guardian construct, and explore a small island chain with water, wind, ice, lightning, fire and space.
 
 ## Player experience
 
-- Left thumb: floating joystick. Right thumb: drag to look, cast, burst, jump, and a wheel for the four elements.
+- Left thumb: floating joystick. Right thumb: drag to look, cast, burst, jump, and a dodge, and a wheel for the six elements.
 - Full tilt sprints. At speed the Stormkeeper skims over the sea and can launch off wave crests.
 - No timer. Find places, clear camps, open chests, beat two guardians. Progress is saved.
 
@@ -31,7 +31,7 @@ Considered and left out:
 - `src/world/waves.ts` holds **the** wave function. Its body is written once in a subset valid as both
   GLSL and JavaScript, compiled into the water vertex shader and into the physics sampler.
 - `src/physics.ts` wraps Rapier: fixed 60 Hz steps, interpolation for display, buoyancy sampling.
-- `src/powers/` has four elements, each with a stream, a burst and a great power. All report what they hit in one form, which
+- `src/powers/` has six elements, each with a stream, a burst and a great power. All report what they hit in one form, which
   water, floating bodies, ruins, foes and seals answer in their own way.
 - `src/world/ruins.ts` pre-fractures a few block shapes and draws all blocks and debris in one
   `BatchedMesh`.
@@ -51,6 +51,7 @@ Considered and left out:
 7. Living ground and combinations of powers
 8. Exploring: a larger island with places to find, foes and guardians, streams and bursts, new controls and movement.
    This replaced the island challenge of milestone 5
+9. Fire and space, dodging, fairer guardians, swimming, gliding and running animation, sleeker interface
 
 ## Performance budget (mid-range Android)
 

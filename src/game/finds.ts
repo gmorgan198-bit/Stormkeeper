@@ -7,7 +7,7 @@ import type { Particles } from '../world/particles';
 import type { WaveField } from '../world/waves';
 import { CHESTS, SHARDS, type Chest, type Journal } from './journal';
 
-const SEAL_COLOR = { surge: 0x4fb4ff, gale: 0x9dffc0, frost: 0xa8ecff, bolt: 0xffd95a, guard: 0xa25bff };
+const SEAL_COLOR = { surge: 0x4fb4ff, gale: 0x9dffc0, frost: 0xa8ecff, bolt: 0xffd95a, ember: 0xff8a3a, star: 0xb58cff, guard: 0xa25bff };
 interface Box { chest: Chest; at: Vector3; lid: Group; shell: Mesh<BufferGeometry, ShaderMaterial>; open: number; seal: number }
 interface Mote { on: boolean; p: Vector3; v: Vector3; age: number; kind: 'heal' | 'spark' }
 
