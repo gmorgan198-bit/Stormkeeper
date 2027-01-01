@@ -41,7 +41,7 @@ export default async function controls({ g, check, state }) {
   await g.shot('wheel');
   await press('.pick', 'pointermove', { clientX: 815, clientY: 298 }); await press('.pick', 'pointerup', { clientX: 815, clientY: 298 }); await g.step(0.1);
   check('sliding up and right chooses lightning', await g.page.evaluate(() => window.game.powers.current === 'bolt' && !window.game.hud.choosing));
-  await press('.pick'); await press('.pick', 'pointerup'); await press('.petal.frost'); await g.step(0.3);
+  await press('.pick'); await g.page.waitForTimeout(300); await press('.pick', 'pointerup'); await press('.petal.frost'); await g.step(0.3);
   check('tapping a petal chooses ice', await g.page.evaluate(() => window.game.powers.current === 'frost' && !window.game.hud.choosing));
   await press('.burst'); await g.step(0.1); await press('.burst', 'pointerup'); await g.step(0.05);
   check('a tap on burst is the quick move', await g.page.evaluate(() => window.game.powers.quick.frost < 1 && window.game.powers.ready.frost === 1));

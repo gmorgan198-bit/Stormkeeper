@@ -18,6 +18,11 @@ export class FollowCamera {
   private lift = 8;
   /** How far the view has stepped aside to show what leaves the hand. */
   private side = 0;
+  /** Drifts round behind you when the view is left alone. */
+  follow = true;
+  /** How far back the view sits: 1 is normal. */
+  zoom = 1;
+  private turnTo: number | null = null;
 
   constructor(private physics: Physics, private sea: Sea) {}
 
@@ -28,7 +33,10 @@ export class FollowCamera {
     this.camera.updateProjectionMatrix();
   }
 
-  snap(target: Vector3, yaw: number) { this.focus.copy(target); this.yaw = yaw; this.pitch = 0.26; }
+  snap(target: Vector3, yaw: number) { this.focus.copy(target); this.yaw = yaw; this.pitch = 0.26; this.turnTo = null; }
+
+  /** Swings round behind a body facing this way. */
+  recentre(facing: number) { this.turnTo = facing + Math.PI; }
 
   /** Rotates screen-space stick input into world space. */
   toWorld(x: number, y: number) {
@@ -43,14 +51,20 @@ export class FollowCamera {
     this.yaw -= look.x * 0.0052;
     this.pitch = clamp(this.pitch + look.y * 0.0042, -0.35, 1.15);
     const speed = Math.hypot(velocity.x, velocity.z);
-    if (target) {
+    if (look.x || look.y || target) this.turnTo = null;
+    if (this.turnTo !== null) {
+      const d = angleDelta(this.yaw, this.turnTo);
+      this.yaw += d * damp(11, dt);
+      this.pitch = lerp(this.pitch, 0.26, damp(8, dt));
+      if (Math.abs(d) < 0.02) this.turnTo = null;
+    } else if (target) {
       // Keeps what you are fighting ahead, gently enough that a thumb can overrule it.
       const dx = target.x - position.x, dz = target.z - position.z, d = Math.hypot(dx, dz);
       if (d > 2 && lookIdle > 0.25) { this.yaw += angleDelta(this.yaw, Math.atan2(-dx, -dz)) * damp(2.8, dt); this.pitch = lerp(this.pitch, clamp(0.3 - (target.y - position.y) / (d + 6), 0, 0.5), damp(1.6, dt)); }
-    } else if (lookIdle > 0.9 && speed > 2) {
+    } else if (this.follow && lookIdle > 0.6 && speed > 2) {
       const behind = Math.atan2(-velocity.x, -velocity.z), d = angleDelta(this.yaw, behind);
       // Running at the camera should not spin it, so the pull vanishes near 180 degrees.
-      this.yaw += Math.sin(d) * Math.min(1, speed / 12) * 1.5 * dt;
+      this.yaw += Math.sin(d) * Math.min(1, speed / 12) * 2.1 * dt;
       this.pitch = lerp(this.pitch, 0.24, damp(0.7, dt));
     }
     this.focus.x = lerp(this.focus.x, position.x, damp(16, dt));
@@ -62,7 +76,7 @@ export class FollowCamera {
 
     const cp = Math.cos(this.pitch);
     this.dir.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
-    const want = (target ? 7.8 : 6.8) + speed * 0.09;
+    const want = ((target ? 7.8 : 6.8) + speed * 0.09) * this.zoom;
     const hit = this.physics.ray(this.focus, this.dir, want + 0.4, 'terrain', 'solid');
     const free = hit === null ? want : Math.max(1.2, hit - 0.35);
     this.distance = free < this.distance ? lerp(this.distance, free, damp(24, dt)) : lerp(this.distance, free, damp(3, dt));

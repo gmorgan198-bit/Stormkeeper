@@ -43,4 +43,9 @@ Left thumb moves, right thumb looks. At full tilt you skim over the sea. Hold ju
 Elements mix. Soaked foes take more from lightning, frozen ones shatter under a burst, whirlwinds take up water, frost and fire, and
 a black hole fed with fire ends as a supernova. Hurt a guardian enough and it staggers: that is the time to strike.
 
+Tap the element button to swap back to the last one. Double tap the view to look ahead, and pinch to zoom.
+
+With a controller: left stick moves, right stick looks, A jumps, B dodges, X or RT pours, Y bursts (hold for the great
+power), LB and RB change element, LT locks on, R3 looks ahead, Start opens and closes the menu.
+
 On a computer: WASD, mouse drag and space.

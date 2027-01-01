@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stickValue } from '../../src/core/input';
+import { stepElement, stickValue } from '../../src/core/input';
 import { ResolutionScaler } from '../../src/core/resolution';
 import { FpsMeter } from '../../src/core/fps';
 import { angleDelta } from '../../src/core/math';
@@ -57,5 +57,12 @@ describe('resolution scaler', () => {
     // A device that only holds 60 below full sharpness.
     for (let i = 0; i < 300; i++) { const before = r.scale; r.reading(r.scale > 0.9 ? 40 : 60); if (r.scale > before) raises++; }
     expect(raises).toBeLessThan(8);
+  });
+});
+
+describe('element stepping', () => {
+  it('goes round the wheel both ways', () => {
+    expect(stepElement('surge', -1)).toBe('star');
+    expect(stepElement('star', 1)).toBe('surge');
   });
 });
